@@ -145,6 +145,46 @@ test('the model is skipped when its English-only input cannot be produced', asyn
   })
 })
 
+test('a large worker history is sampled down to the model limit', async () => {
+  let seen
+  const modelClient = async (payload) => {
+    seen = payload
+    return { advantages: '"Great work."', disadvantages: 'None' }
+  }
+  await request({ translator: null, modelClient }, async origin => {
+    const reviews = Array.from({ length: 120 }, (_, index) => ({
+      text: `Great work number ${index}.`, lang: 'en', rating: 5,
+    }))
+    const body = await (await post(origin, '/summarize', {
+      workerName: 'Demo', target: 'en', category: 'Plumbing', reviews,
+    })).json()
+    assert.equal(body.method, 't5-evidence')
+    assert.equal(body.count, 120)
+    assert.equal(seen.reviews.length, 20)
+  })
+})
+
+test('without a translator, the model receives the English subset of a multilingual history', async () => {
+  let seen
+  const modelClient = async (payload) => {
+    seen = payload
+    return { advantages: '"Great work."', disadvantages: 'None' }
+  }
+  await request({ translator: null, modelClient }, async origin => {
+    const reviews = [
+      ...Array.from({ length: 90 }, (_, index) => ({ text: `Urdu review ${index}.`, lang: 'ur', rating: 5 })),
+      ...Array.from({ length: 10 }, (_, index) => ({ text: `English review ${index}.`, lang: 'en', rating: 5 })),
+    ]
+    const body = await (await post(origin, '/summarize', {
+      workerName: 'Demo', target: 'en', category: 'Plumbing', reviews,
+    })).json()
+    assert.equal(body.method, 't5-evidence')
+    assert.equal(body.count, 100)
+    assert.ok(seen.reviews.length > 0 && seen.reviews.length <= 20)
+    assert.ok(seen.reviews.every(text => text.startsWith('English review')))
+  })
+})
+
 test('a non-string category is rejected rather than passed to the model', async () => {
   await request({ translator: null, modelClient: async () => ({ advantages: 'a', disadvantages: 'b' }) }, async origin => {
     const response = await post(origin, '/summarize', { workerName: 'Demo', target: 'en', category: 42, reviews: englishReviews })

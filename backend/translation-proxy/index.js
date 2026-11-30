@@ -17,6 +17,12 @@ const DEFAULT_MODEL_URL = process.env.QF_MODEL_URL === undefined
   ? 'http://127.0.0.1:8000'
   : process.env.QF_MODEL_URL
 
+// The checkpoint accepts at most 512 tokens. Workers can have 100+ reviews, so
+// send a bounded sample rather than letting the whole group be rejected.
+const MODEL_REVIEW_LIMIT = 20
+const MODEL_CHAR_LIMIT = 2000
+const MODEL_REVIEW_CHAR_LIMIT = 800
+
 function createApp({ translator, timeoutMs = 8000, modelClient, modelUrl = DEFAULT_MODEL_URL, modelTimeoutMs = 6000 } = {}) {
 const app = express()
 app.use(express.json({ limit: '1mb' }))
@@ -227,6 +233,20 @@ const toLanguage = async (reviews, lang) => {
   ))
 }
 
+function modelSample(reviews) {
+  const selected = []
+  let characters = 0
+  for (const review of reviews) {
+    if (selected.length >= MODEL_REVIEW_LIMIT) break
+    const text = review.text.trim()
+    if (!text || text.length > MODEL_REVIEW_CHAR_LIMIT) continue
+    if (characters + text.length > MODEL_CHAR_LIMIT) break
+    selected.push({ ...review, text })
+    characters += text.length
+  }
+  return selected
+}
+
 app.post('/summarize', async (req, res) => {
   const { workerName, reviews, target = 'en', category } = req.body || {}
   if (!Array.isArray(reviews) || reviews.length === 0 || reviews.length > 500 || !validTarget(target) || reviews.some((review) => !review || typeof review.text !== 'string' || !review.text.trim() || review.text.length > 10000 || typeof review.rating !== 'number' || !Number.isFinite(review.rating) || review.rating < 1 || review.rating > 5)) {
@@ -239,12 +259,14 @@ app.post('/summarize', async (req, res) => {
     // 1. Trained model, when configured and the request names a category.
     //    The checkpoint is English-only, so it needs English input and an
     //    English (or translatable) output; otherwise the extractive path is
-    //    the better answer and we fall through to it.
-    const englishReady = Boolean(translate) || reviews.every((r) => r.lang === 'en')
+    //    the better answer and we fall through to it. Without a translator,
+    //    use the English subset so a multilingual worker can still reach it.
+    const candidates = translate ? reviews : reviews.filter((r) => r.lang === 'en')
+    const sample = modelSample(candidates)
     const canUseModel = Boolean(model) && typeof category === 'string' && category.trim().length > 0
-      && englishReady && (target === 'en' || Boolean(translate))
+      && sample.length > 0 && (target === 'en' || Boolean(translate))
     if (canUseModel) {
-      const english = await toLanguage(reviews, 'en')
+      const english = await toLanguage(sample, 'en')
       try {
         const payload = await model({ category: category.trim(), reviews: english.map((r) => r.text) })
         const paragraphs = headingsToParagraphs(payload)
