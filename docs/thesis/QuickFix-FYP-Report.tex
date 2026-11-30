@@ -1421,6 +1421,11 @@ Figure \ref{fig:usecase} shows the actors and the use cases they initiate. The d
              text width=2.7cm, inner sep=1pt},
   a/.style={semithick}]
 
+% System boundary. Drawn before the use cases so it sits behind them; the
+% actor connectors cross it, which is the UML convention.
+\draw[thick] (2.50,7.95) rectangle (6.70,-2.25);
+\node[font=\footnotesize\bfseries, anchor=north] at (4.60,7.88) {QuickFix System};
+
 % Use cases. The client's four sit above the worker's three so that each
 % actor stands beside its own group and the connectors stay short.
 \node[uc] (uc1) at (4.6,7.0)  {Post a job};
@@ -1450,7 +1455,7 @@ Figure \ref{fig:usecase} shows the actors and the use cases they initiate. The d
 \draw[a] (9.3,-1.0) -- (uc7.east);
 \draw[a] (9.3,-1.0) -- (uc8.east);
 \end{tikzpicture}
-\caption{Use case diagram. Client and worker are the same application binary with different roles; the administrator uses a separate web dashboard.}
+\caption{Use case diagram. The rectangle is the system boundary: everything inside it is behaviour the system provides, and the three actors sit outside it. Client and worker are the same application binary with different roles; the administrator uses a separate web dashboard.}
 \label{fig:usecase}
 \end{figure}
 
