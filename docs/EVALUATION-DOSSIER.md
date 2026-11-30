@@ -338,19 +338,29 @@ Accepting both (`const text = body.text ?? body.q`) makes the app able to point 
 engine with `--dart-define=TRANSLATE_PROXY_URL=...`. One line, and the whole flow becomes
 API-free — with a 44-sentence vocabulary you must disclose.
 
-### 9.2 Summarisation — no training required, and it works
+### 9.2 Summarisation — trained, deployed, and still extractive underneath
 
 `services/summary_service.dart` (233 lines) is **extractive TF-IDF**, computed on-device in
 Dart: sentence scoring by term frequency × inverse document frequency, with sentiment
 lexicons for English/Urdu/Hindi/French, then 1 paragraph for ≤ 4 reviews and 2 for more.
 
-This is a classical IR technique, not a trained neural model — which means **it needs no
-training and works offline today**. If your examiner accepts "classical ML", this box is
-ticked. If they require a trained model, it is not.
+That path is now the **fallback**, not the headline. The headline is a fine-tuned T5 v1.1
+checkpoint in `backend/model-service/` (~77 M params, last 3 encoder/decoder blocks plus a
+3-way clause head) served over HTTP and called by the proxy. It selects up to two supporting
+passages per heading and the proxy returns them as `Praise:` / `Complaints:` paragraphs.
+The TF-IDF summariser still answers when the model is down, when the request has no trade
+category, or when the model is not confident — so the card is never empty.
+
+What is *not* done: no ROUGE score, no blind human preference study, and no comparison
+against a generative configuration of the same checkpoint. The model's own run reports a
+content-and-presence pass on 25/32 businesses and complaint capture on 23/23
+complaint-bearing groups, assistant-labelled on Yelp. Quote it as that, not as an
+independent evaluation.
 
 ### 9.3 What "training the models" would actually involve
 
-You said the summarisation and multilingual models are not trained yet. Concretely:
+Summarisation is now trained and deployed (§9.2). Translation is not, so what follows
+applies to it:
 
 - **Translation:** you need a parallel corpus. Public options exist (OPUS, Tatoeba, JW300
   for low-resource languages). A realistic FYP-scale approach is a small transformer
@@ -379,15 +389,15 @@ to finish.
 |---|---|---|---|
 | Client + worker app | 25 % | **95 %** | ~60 screens, full job → apply → hire → chat → complete → review flow |
 | Admin (web + in-app) | 10 % | **90 %** | 14 React pages, 5-tab mobile shell, job moderation, report resolution |
-| Data layer & rules | 15 % | **85 %** | 19 collections, 469-line rules, 28 indexes, 26 emulator tests |
+| Data layer & rules | 15 % | **85 %** | 18 collections + config, 484-line rules, 28 indexes, 27 emulator tests |
 | Auth & security | 10 % | **90 %** | Firebase Auth, role routing, fail-closed admin gate, suspension enforcement |
 | **ML — translation** | **20 %** | **30 %** | Local engine is real but 44 sentences / 4 languages, not wired to the app; app path uses a disallowed API |
-| **ML — summarisation** | **10 %** | **40 %** | TF-IDF works offline; no trained model |
-| Testing & QA | 5 % | **85 %** | 908 tests, 81.7 % line coverage, analyze clean |
-| Documentation & report | 5 % | **80 %** | Report accurate as of `e1561c1` |
-| **Weighted total** | **100 %** | **≈ 73 %** | |
+| **ML — summarisation** | **10 %** | **75 %** | T5 v1.1 fine-tuned, deployed behind the proxy, extractive fallback kept; no ROUGE or human study yet |
+| Testing & QA | 5 % | **85 %** | 959 tests (956 pass), ~81 % line coverage, analyze clean |
+| Documentation & report | 5 % | **80 %** | Report + dossier current as of `6f22b76` |
+| **Weighted total** | **100 %** | **≈ 76 %** | |
 
-Read it as: **application ≈ 92 %, ML contribution ≈ 33 %.**
+Read it as: **application ≈ 91 %, ML contribution ≈ 45 %.**
 
 What moves the number fastest:
 
@@ -588,7 +598,8 @@ Keep this list; volunteering it is more credible than being caught.
 
 1. Translation depends on an external API as shipped; the local engine covers 4 languages
    and 44 sentences.
-2. No trained summarisation model — TF-IDF only.
+2. The summarisation model is trained and deployed, but its quality is measured only by its
+   own training run (assistant-labelled, on Yelp) — no ROUGE, no user study.
 3. Images are device-local; they do not sync between users.
 4. No push notifications; the inbox updates only while the app is open.
 5. No presence, no typing indicators.

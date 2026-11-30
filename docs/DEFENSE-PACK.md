@@ -543,7 +543,7 @@ APK size, around 60 MB."*
 |---|---|
 | Images are device-local | Storage needs the paid plan; the interface is isolated in one service, so switching is a day's work |
 | Translation needs a proxy + API | If APIs are disallowed, the local engine in `docs/demo/` is the compliant path, but its corpus is 44 sentences |
-| No trained ML model | Summariser is classical TF-IDF; that's a method, not a trained model |
+| Summary quality is not benchmarked | The T5 model is trained and deployed, but only its own run evaluated it (25/32 businesses, 23/23 complaint groups, assistant-labelled on Yelp). No ROUGE, no human study |
 | No push notifications | In-app inbox only, updates while the app is open |
 | No pagination | Lists cap at 50 |
 | Payments are simulated | No gateway |

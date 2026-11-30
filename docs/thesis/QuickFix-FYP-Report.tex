@@ -518,9 +518,9 @@ The project addresses two problems that existing platforms handle poorly. The fi
 
 The system is built on a Backend-as-a-Service architecture. Cloud Firestore holds eighteen top-level collections, and 484 lines of declarative security rules enforce every access decision --- who may read a job, who may assign it, who may read a chat message, who may delete a record. The mobile client contains no privileged credentials and cannot bypass these rules even if the application binary is modified. Realtime behaviour is native to the platform: thirty-five live snapshot subscriptions push changes to connected devices without polling, which is what allows a chat message or a status change to appear on the other party's screen immediately.
 
-The artificial intelligence contribution is concentrated in the reputation layer. Review summarisation is implemented as a two-tier system: an extractive TF-IDF summariser that runs entirely on the device and therefore always works offline, and a proxy-hosted path that performs multilingual translation followed by summarisation, allowing reviews written in several languages to be combined into one paragraph in the reader's language. A statistical machine-translation engine with a small parallel corpus was also built as a fully self-contained alternative to a commercial translation API, and is retained as the compliant path for deployments where external services are not permitted.
+The artificial intelligence contribution is concentrated in the reputation layer. Review summarisation is delivered by three components behind one interface. A fine-tuned T5 v1.1 checkpoint, served by a Python process the proxy calls, selects up to two supporting passages from a worker's reviews under each of two headings --- praise and complaint --- and those passages are returned as labelled paragraphs in the reader's language. An extractive TF-IDF summariser runs inside the proxy and, as a last resort, on the device, so a summary is still produced when the model is unreachable, when a request carries no trade category, or when the model finds nothing it is confident about. A statistical machine-translation engine with a small parallel corpus was also built as a fully self-contained alternative to a commercial translation API, and is retained as the compliant path for deployments where external services are not permitted.
 
-At the time of writing, the application layer is functionally complete and verified by 957 automated tests, of which 954 pass on the development machine and three fail only because the Windows environment does not permit symbolic links. Twenty-seven of those tests exercise the security rules directly against the Firestore emulator, proving that privilege escalation, rating forgery and cross-tenant access are refused rather than merely undocumented. The remaining work is concentrated in the machine-learning layer: the translation and summarisation models are implemented and integrated but not yet trained on a full corpus, which is stated openly in the evaluation chapter rather than presented as complete.
+At the time of writing, the application layer is functionally complete and verified by 959 automated tests, of which 956 pass on the development machine and three fail only because the Windows environment does not permit symbolic links. Twenty-seven of those tests exercise the security rules directly against the Firestore emulator, proving that privilege escalation, rating forgery and cross-tenant access are refused rather than merely undocumented. The remaining work is concentrated in the machine-learning layer: the translation and summarisation models are implemented and integrated but not yet trained on a full corpus, which is stated openly in the evaluation chapter rather than presented as complete.
 }
 
 % ---------------------------------------------------------------------
@@ -639,7 +639,7 @@ The following constraints shaped the design and should be read as declared bound
   \item[L1] \textbf{No object storage.} Photographs are written to the device's application documents directory and only the file path is stored in the database. Firebase Cloud Storage requires a paid billing plan, which was not available. The consequence is that a photograph attached by a client is not visible to the worker on a different device, and an administrator cannot inspect verification documents. This is the single most significant functional limitation in the delivered system.
   \item[L2] \textbf{No push notifications.} Notifications are written to a \texttt{notifications} collection and displayed inside the application, but Firebase Cloud Messaging is not integrated, so nothing reaches the device when the application is closed.
   \item[L3] \textbf{Recorded, not processed, payments.} Payment and payout documents capture an amount, a method and a status. No payment gateway is integrated, so money moves outside the system and the records are bookkeeping rather than settlement.
-  \item[L4] \textbf{Untrained language models.} The translation and summarisation paths are implemented and integrated, but the statistical translation model has been trained only on a small parallel corpus, and no neural summarisation model has been trained. The shipped summariser is extractive. This constraint is discussed at length in Chapter 5.
+  \item[L4] \textbf{An English-only summary model with an incomplete evaluation.} The summariser is a fine-tuned T5 v1.1 checkpoint served from the proxy. It accepts English text only, so reviews in other languages are translated before summarisation and the result is translated back, which costs fluency. Its evaluation was performed by its own training run --- a content-and-presence check on thirty-two Yelp businesses and complaint capture on twenty-three complaint-bearing groups, labelled by an assistant rather than by QuickFix customers --- and it has not been measured with ROUGE or a blind human preference study. The statistical translation model remains trained on a small parallel corpus only. This constraint is discussed at length in Chapter 5.
   \item[L5] \textbf{English-only interface.} Review content is translated, but the application's own interface strings are English. Full interface localisation was deferred.
   \item[L6] \textbf{Single-region configuration.} Categories, the matching radius and seed data are configured for one region. The schema does not prevent multi-city operation, but no city selector exists.
   \item[L7] \textbf{No pagination.} List queries are capped at fifty documents. This is adequate for the seeded dataset but would need to be replaced with cursor pagination before real deployment.
@@ -651,9 +651,9 @@ The following constraints shaped the design and should be read as declared bound
   \item A Flutter mobile application (Android, release build) implementing the client and worker experiences, comprising 72 screen files, 38 service classes and 33 data models across approximately 26{,}000 lines of Dart.
   \item A React and TypeScript administrative dashboard with fourteen pages covering accounts, workers, jobs, reports, categories and languages.
   \item A Firebase project containing the Firestore schema, 484 lines of declarative security rules, 28 composite indexes, and a seeded dataset of demonstration accounts and content.
-  \item A Node.js translation and summarisation proxy exposing four endpoints, which keeps the translation credential off the mobile device.
+  \item A Node.js translation and summarisation proxy exposing four endpoints, which keeps the translation credential off the mobile device, together with a fine-tuned T5 v1.1 review-summarisation model served behind it over HTTP and the extractive summariser it degrades to.
   \item A statistical machine-translation engine with a parallel corpus, packaged as a self-contained service for deployments where external APIs are prohibited.
-  \item An automated test suite of 131 files and 957 tests, including 27 tests that execute the security rules against the Firestore emulator.
+  \item An automated test suite of 131 files and 959 tests, including 27 tests that execute the security rules against the Firestore emulator.
   \item This report, together with the evaluation dossier, defence pack and dataset survey maintained in the project repository.
 \end{itemize}
 
@@ -699,7 +699,7 @@ The project makes four contributions.
 
 First, it demonstrates a complete, rule-enforced trust model for a services marketplace. Ratings, completion counts and verification status are written only by paths that the rules permit, and the aggregate is recomputed from the review documents rather than accepted from the client. Twenty-seven emulator tests enumerate the attacks this model is designed to resist, including self-promotion to administrator, forgery of another worker's rating, and assignment of a job by a party who does not own it.
 
-Second, it presents a two-tier summarisation architecture that treats offline operation as a requirement rather than a fallback. The extractive path runs on the device and always produces a result; the proxy path adds translation and produces a better result when the network is available. The application never presents an empty summary card, which matters because the summary is the feature that carries the system's value proposition.
+Second, it presents a three-tier summarisation architecture in which the weakest tier is guaranteed to answer. The trained model produces the best summaries when it is reachable and has a trade category to work with; the proxy's extractive summariser answers when it is not; and the on-device summariser answers when the proxy itself is unreachable. The application never presents an empty summary card, which matters because the summary is the feature that carries the system's value proposition.
 
 Third, it provides a self-contained alternative to a commercial translation API, in the form of a statistical machine-translation engine with its own parallel corpus, so that the multilingual feature can be deployed in an environment where external services are not permitted. This is a compliance contribution as much as a technical one.
 
@@ -817,7 +817,7 @@ The literature and the commercial landscape together leave a specific gap.
 
 Commercial marketplaces have solved trust for monolingual, high-infrastructure markets, and their solutions depend on apparatus --- background-check agencies, standardised service catalogues, escrow --- that does not exist in the target environment. The academic literature on reputation establishes what makes a feedback mechanism work but assumes a platform on which to implement it. The summarisation literature has produced excellent abstractive models that cannot run on the device this application targets. The machine-translation literature has largely moved to neural methods that require parallel corpora far larger than exist for Urdu and the regional languages of Pakistan.
 
-What is missing is a demonstration that the trust mechanism can be built from primitives that are actually available: a document database with declarative rules, a mobile client, and a small amount of natural-language processing that degrades gracefully. That is the gap this project addresses, and the specific claim it makes is narrow enough to be tested: that a rule-enforced data model can make reputation tamper-resistant without a trusted server, and that a two-tier summarisation architecture can deliver useful multilingual review summaries on infrastructure that costs nothing to operate.
+What is missing is a demonstration that the trust mechanism can be built from primitives that are actually available: a document database with declarative rules, a mobile client, and a small amount of natural-language processing that degrades gracefully. That is the gap this project addresses, and the specific claim it makes is narrow enough to be tested: that a rule-enforced data model can make reputation tamper-resistant without a trusted server, and that a tiered summarisation architecture, whose weakest tier is always available, can deliver useful multilingual review summaries on infrastructure that costs nothing to operate.
 
 \section{Chapter Summary}
 
@@ -1137,7 +1137,7 @@ FR-46 & Publish a force-update configuration & Low & Admin \\
 \hline
 \textbf{Title} & Summarise a worker's reviews into readable paragraphs \\
 \hline
-\textbf{Requirement} & On a worker's profile, the system shall present a summary of that worker's reviews in the reader's preferred language, consisting of one paragraph when there are four or fewer reviews and two paragraphs otherwise, the second of which highlights negative feedback when such feedback exists. The summary shall be produced by a proxy service when one is reachable and shall fall back to an on-device extractive algorithm otherwise, so that the summary area is never empty. \\
+\textbf{Requirement} & On a worker's profile, the system shall present a summary of that worker's reviews in the reader's preferred language, consisting of one paragraph when there are four or fewer reviews and two paragraphs otherwise, the second of which highlights negative feedback when such feedback exists. The summary shall be produced by the trained model when the model service is reachable and the request carries a trade category, by the proxy's extractive algorithm when it is not, and by an on-device extractive algorithm when the proxy itself is unreachable, so that the summary area is never empty. \\
 \hline
 \textbf{Source} & Research objective RO3; stakeholder interview \\
 \hline
@@ -1381,7 +1381,7 @@ Owns the review corpus and everything derived from it.
   \item Review submission restricted to the client, once per completed job, with a rating and free text.
   \item Transactional recomputation of the worker's aggregate rating and review count.
   \item Script detection and translation of review text into the reader's preferred language.
-  \item Two-tier summarisation: an on-device extractive summariser and a proxy-hosted path that translates before summarising.
+  \item Tiered summarisation: a fine-tuned T5 model behind the proxy, an extractive summariser inside the proxy, and an on-device extractive summariser as the last resort.
   \item Rank derivation from completed jobs within a trailing twelve-month window.
 \end{itemize}
 
@@ -1437,8 +1437,9 @@ The system uses a three-tier architecture in which the middle tier is a managed 
 \node[font=\scriptsize\bfseries, anchor=north] at (4.0,-4.05) {Managed back end --- Firebase};
 
 % --- external tier ---
-\node[b] (proxy) at (1.4,-6.5) {\textbf{Language proxy}\\Node.js, stateless};
-\node[b] (mt)    at (7.6,-6.5) {\textbf{Translation provider}\\external service};
+\node[b] (proxy) at (1.4,-6.0) {\textbf{Language proxy}\\Node.js, stateless};
+\node[b] (model) at (1.4,-8.2) {\textbf{Summary model}\\T5 v1.1, Python};
+\node[b] (mt)    at (7.6,-6.0) {\textbf{Translation provider}\\external service};
 
 \draw[a] (client) -- (auth);
 \draw[a] (worker) -- (auth);
@@ -1451,9 +1452,10 @@ The system uses a three-tier architecture in which the middle tier is a managed 
 % through the Authentication box.
 \draw[a] (client.west) -- ++(-1.0,0) |- (proxy.west);
 \draw[a] (proxy) -- node[lbl, above]{credential held here} (mt);
+\draw[a] (proxy) -- node[lbl, right]{reviews + category} (model);
 
 \end{tikzpicture}
-\caption{Three-tier architecture. The middle tier is managed infrastructure; the only server written by the project team is the language proxy, which exists to keep a third-party credential off the device.}
+\caption{Three-tier architecture. The middle tier is managed infrastructure; the only servers written by the project team are the language proxy and the summary model it calls, which exist to keep a third-party credential and a 308 MB checkpoint off the device.}
 \label{fig:architecture}
 \end{figure}
 
@@ -1461,7 +1463,7 @@ The presentation tier contains three clients. The client and worker applications
 
 The service tier is Firebase. Authentication issues and validates the tokens. Firestore stores every document and propagates changes to subscribers. The security rules are not a separate service but a declarative program evaluated inside Firestore on each operation, which is the property that makes the architecture defensible: there is no code path by which a client can reach the data without passing through the rules.
 
-The external tier is the language proxy and, behind it, a commercial translation provider. The proxy exists for one reason: the translation credential must not ship inside a mobile binary, because a binary can be unpacked. Everything else the proxy does --- sentence splitting, TF-IDF summarisation, response shaping --- could have been done on the device, and in the offline path it is.
+The external tier is the language proxy, the summary model service it calls, and behind both a commercial translation provider. The proxy exists for one reason: the translation credential must not ship inside a mobile binary, because a binary can be unpacked. The model service exists for a different one: a 308 MB checkpoint cannot travel inside a 61 MB application, and running it on a phone would exhaust the device long before it produced a summary. Everything else the proxy does --- sentence splitting, TF-IDF summarisation, response shaping --- could have been done on the device, and in the offline path it is.
 
 \subsection{Justification of the Backend-as-a-Service Choice}
 
@@ -1846,7 +1848,7 @@ Twenty-eight composite indexes are declared. They exist because Firestore refuse
 
 Table \ref{tab:datadict} records the principal fields of each entity with their types and meanings.
 
-\begin{longtable}{|L{2.5cm}|L{3.0cm}|L{2.4cm}|L{5.3cm}|}
+\begin{longtable}{|L{2.5cm}|L{3.0cm}|L{2.8cm}|L{4.9cm}|}
 \caption{Data dictionary for the principal entities}\label{tab:datadict}\\
 \hline
 \rowcolor[HTML]{D9D9D9}
@@ -2059,29 +2061,49 @@ FUNCTION Segment(text, lang) -> LIST of STRING
 END FUNCTION
 \end{lstlisting}
 
-\subsection{Two-Tier Review Summarisation}
+\subsection{Tiered Review Summarisation}
 
-This is the algorithm that implements FR-34, and its structure --- try the better path, fall back to the guaranteed one --- is the reason the feature never disappears.
+This is the algorithm that implements FR-34. Its structure --- try the better path, then the next, then the guaranteed one --- is the reason the feature never disappears, and it is why the mobile client makes a single request regardless of which tier ends up answering.
 
-\begin{lstlisting}[caption={Two-tier review summarisation (Algorithm 4.4)},label={alg:summary}]
-FUNCTION Summarise(reviews, workerName, targetLang) -> LIST of PARAGRAPH
+\begin{lstlisting}[caption={Tiered review summarisation (Algorithm 4.4)},label={alg:summary}]
+FUNCTION Summarise(reviews, workerName, category, targetLang) -> LIST of PARAGRAPH
     IF reviews IS EMPTY THEN RETURN [] END IF
 
-    // Tier 1: proxy. Translates, then summarises. Requires network.
+    // Tiers 1 and 2 both live behind the proxy: one request, one contract.
     IF proxyUrl IS NOT EMPTY THEN
         TRY
             r <- POST proxyUrl/summarize WITH
-                 { workerName, target: targetLang, reviews }
+                 { workerName, category, target: targetLang, reviews }
             IF r.status = 200 AND r.body.paragraphs IS LIST THEN
-                RETURN r.body.paragraphs
+                RETURN r.body.paragraphs  // tagged t5-evidence or tf-idf-extractive
             END IF
         CATCH timeout, networkError
-            // fall through to tier 2; never surface this to the user
+            // fall through to tier 3; never surface this to the user
         END TRY
     END IF
 
-    // Tier 2: on device. Extractive, deterministic, always available.
+    // Tier 3: on device. Extractive, deterministic, always available.
     RETURN Extract(reviews, targetLang)
+END FUNCTION
+
+// Runs inside the proxy, not in the client's control flow.
+FUNCTION ProxySummarise(reviews, category, targetLang) -> LIST or NULL
+    IF category IS EMPTY THEN RETURN NULL END IF   // the model needs a trade
+
+    IF modelService IS REACHABLE THEN
+        TRY
+            english  <- TranslateAll(reviews, "en")    // checkpoint is English-only
+            headings <- POST modelService/summarize { category, english }
+            IF headings.advantages != "None" OR headings.disadvantages != "None" THEN
+                p <- Label(headings)                   // "Praise: ..." / "Complaints: ..."
+                RETURN TranslateAll(p, targetLang)
+            END IF
+        CATCH timeout, unavailable
+            // fall through to the extractive summariser below
+        END TRY
+    END IF
+
+    RETURN NULL     // caller runs Extract over the reviews in the target language
 END FUNCTION
 
 FUNCTION Extract(reviews, targetLang) -> LIST of PARAGRAPH
@@ -2221,6 +2243,10 @@ Rules & Firestore Security Rules & v2 & The authoritative authorisation layer; o
 Runtime & Node.js & 18+ & Hosts the language proxy; same language as the build tooling \\
 \hline
 Server & Express & 4.x & Minimal HTTP surface for four endpoints \\
+\hline
+Model runtime & PyTorch, Transformers & 2.8, 4.55 & Loads the T5 checkpoint and runs clause classification on CPU \\
+\hline
+Model server & FastAPI, Uvicorn & --- & Serves the checkpoint over HTTP behind the proxy \\
 \hline
 Maps & Google Maps Flutter & --- & Location picker and job map \\
 \hline
@@ -2398,7 +2424,7 @@ A configuration document holds two things: feature flags, such as whether the qu
 
 \section{Chapter Summary}
 
-This chapter decomposed the system into eight modules, presented a three-tier architecture in which the middle tier is managed infrastructure, and justified that choice against the alternative of a conventional server --- including the operations that the choice makes impossible. It gave five design models covering structure, flow, concurrency, data shape and lifecycle; specified the data design with its collection structure, referencing and embedding decisions, index strategy and a field-level data dictionary; described the human interface principles; and presented six algorithms, of which the two-tier summariser and the cascade deletion carry the most design weight. It closed with the toolchain, the external interfaces and the deployment model. The next chapter describes how the resulting system was tested and what the results show.
+This chapter decomposed the system into eight modules, presented a three-tier architecture in which the middle tier is managed infrastructure, and justified that choice against the alternative of a conventional server --- including the operations that the choice makes impossible. It gave five design models covering structure, flow, concurrency, data shape and lifecycle; specified the data design with its collection structure, referencing and embedding decisions, index strategy and a field-level data dictionary; described the human interface principles; and presented six algorithms, of which the tiered summariser and the cascade deletion carry the most design weight. It closed with the toolchain, the external interfaces and the deployment model. The next chapter describes how the resulting system was tested and what the results show.
 
 \chapter{Testing and Evaluation}
 \thispagestyle{empty}
@@ -2745,16 +2771,19 @@ The language features require a different evaluation from the rest of the system
 
 \subsection{What Is Measured}
 
-\begin{table}[htbp]
-\centering
-\caption{Evaluation status of the language features}
-\label{tab:mleval}
-\small
-\begin{tabular}{|L{4.4cm}|L{5.2cm}|L{3.6cm}|}
+{\small
+\begin{longtable}{|L{4.4cm}|L{5.2cm}|L{3.6cm}|}
+\caption{Evaluation status of the language features}\label{tab:mleval}\\
 \hline
 \rowcolor[HTML]{D9D9D9}
 \textbf{Property} & \textbf{Finding} & \textbf{Status} \\
 \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{Property} & \textbf{Finding} & \textbf{Status} \\
+\hline
+\endhead
 Offline availability of the summary & A summary is produced with no network configured; the card is never empty & Demonstrated \\
 \hline
 Script detection & Urdu, Sindhi, Pashto and Arabic text is identified by Unicode range without user input & Demonstrated \\
@@ -2771,22 +2800,32 @@ Statistical MT corpus & Forty-four parallel sentences across English, Urdu, Fren
 \hline
 Translation quality & Not measured; no reference translation corpus or human rating study has been run & \textbf{Not evaluated} \\
 \hline
-Summary quality against a reference & Not measured; ROUGE has not been computed because no trained model exists & \textbf{Not evaluated} \\
+Trained model availability & The T5 checkpoint answers through the proxy in about 0.6 s and the app receives two labelled paragraphs & Demonstrated \\
 \hline
-Comparison with an abstractive baseline & Not performed; no trained checkpoint is deployed & \textbf{Not evaluated} \\
+Fallback when the model cannot answer & With the model service stopped, with no category, or with no confident passage, the extractive summary is returned in under a second & Demonstrated \\
 \hline
-\end{tabular}
-\end{table}
+The model's own evaluation & Content-and-presence check passed on 25 of 32 businesses; a principal complaint captured in 23 of 23 complaint-bearing groups; assistant-labelled on Yelp & Reported, not reproduced \\
+\hline
+Summary quality against a reference & ROUGE-1, ROUGE-2 and ROUGE-L have not been computed for the model or for the extractive baseline & \textbf{Not evaluated} \\
+\hline
+Comparison with a generative baseline & The shipped configuration selects passages rather than generating; the same checkpoint can generate, but the two modes have not been compared & \textbf{Not evaluated} \\
+\hline
+\end{longtable}
+}
 
 \subsection{What the Numbers Mean}
 
 The forty-four-sentence corpus is the honest headline figure for the statistical translation engine, and it should be read as a demonstration that the pipeline works end to end rather than as a trained system. A phrase-based engine of this size can translate the phrases it has seen and will fail on almost everything else. It exists for a specific reason: in an environment where external APIs are prohibited, it is the only compliant path, and demonstrating that the path exists and is wired correctly is a different claim from demonstrating that it produces good translations.
 
-The extractive summariser is in a stronger position because it requires no training. Its behaviour is deterministic and its failure modes are predictable: it selects whole sentences, so it can produce a summary that reads as a list of quotations rather than as prose, and it cannot generalise across reviews to produce a sentence that no reviewer wrote. Against that, it never fabricates, it runs in a single pass over at most a few dozen short documents, and it cannot be unavailable.
+The trained model changes this picture, though not as far as a headline would suggest. It is a T5 v1.1 checkpoint whose last three encoder and decoder blocks, final layer norms and a three-way clause head were fine-tuned on service reviews, and the shipped configuration uses the clause head rather than generation: the model selects passages that already exist in the reviews instead of writing new sentences. Its output is therefore evidence rather than prose. It cannot fabricate, and it cannot paraphrase two complaints into one, but it also inherits the reviewers' own phrasing, spelling and grammar. The 0.6-second response measured on the development machine is what makes it usable behind a proxy; the same model on a phone would not be.
 
-\subsection{Evaluation Protocol for the Trained Model}
+The extractive summariser remains in the system as the guaranteed tier, and it is still the better answer in three situations: the model service is not running, the request carries no trade category, or the model returns no passage above its confidence threshold. Its behaviour is deterministic and its failure modes are predictable: it selects whole sentences, so it can read as a list of quotations, and it cannot generalise across reviews. Against that, it never fabricates, it runs in a single pass over at most a few dozen short documents, and it cannot be unavailable.
 
-The following protocol is defined so that the claim can be tested rather than asserted once a model is trained. It is stated here in the form in which it will be executed.
+\subsection{Evaluation of the Trained Model}
+
+The model's own training run reports two results, and they should be read for what they are. A content-and-presence check passed on twenty-five of thirty-two new businesses, and at least one principal complaint was captured in twenty-three of twenty-three complaint-bearing groups. Both were judged by an assistant against Yelp business reviews rather than by QuickFix customers, and neither is a ROUGE score. They are evidence that the model does something useful; they are not evidence of how well it does it relative to an alternative.
+
+Three measurements remain outstanding, and the protocol below is stated so that they can be run rather than asserted.
 
 \begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
   \item \textbf{Dataset.} Fine-tune on paired review-summary data and evaluate on a held-out split. The Opinosis corpus provides fifty-one multi-document topics with multiple human summaries each, which matches the inference-time shape of this system --- several reviews of one entity, one summary --- and is therefore the primary benchmark for the multi-document case. A larger paired set is used for pre-training.
@@ -2796,7 +2835,7 @@ The following protocol is defined so that the claim can be tested rather than as
   \item \textbf{Multilingual evaluation.} The same protocol on translated input, reported separately, so that translation error and summarisation error are not conflated.
 \end{enumerate}
 
-Until this protocol has been executed, the claim this report makes about summarisation quality is limited to what Table \ref{tab:mleval} supports: the feature is present, always available, script-aware and deterministic. It is not a claim of quality, and it is not presented as one.
+The claim this report makes is therefore narrower than ``the summariser works well''. It is: the summariser is deployed; it answers within a second on the hardware it was measured on; it degrades to a deterministic fallback rather than failing; and its own training run found that it captured the principal complaint in every complaint-bearing group it was tested on. That is a claim about availability, and about a provider-reported check. It is not a claim about summary quality in general, and it is not presented as one.
 
 \section{Aggregate Results}
 
@@ -2810,11 +2849,11 @@ Until this protocol has been executed, the claim this report makes about summari
 \rowcolor[HTML]{D9D9D9}
 \textbf{Level} & \textbf{Cases} & \textbf{Pass} & \textbf{Fail} & \textbf{Note} \\
 \hline
-Unit and widget tests & 930 & 927 & 3 & The three failures are symbolic-link tests that require Windows Developer Mode; they pass on Linux \\
+Unit and widget tests & 932 & 929 & 3 & The three failures are symbolic-link tests that require Windows Developer Mode; they pass on Linux \\
 \hline
 Security rules tests & 27 & 27 & 0 & Executed against the Firestore emulator \\
 \hline
-\textbf{Total} & \textbf{957} & \textbf{954} & \textbf{3} & 99.7 per cent pass rate \\
+\textbf{Total} & \textbf{959} & \textbf{956} & \textbf{3} & 99.7 per cent pass rate \\
 \hline
 \end{tabular}
 \end{table}
@@ -2835,7 +2874,7 @@ Four threats limit how far these results generalise, and stating them is more us
 
 \section{Chapter Summary}
 
-This chapter described a testing strategy organised around two kinds of claim --- features work, and the system resists misuse --- and reported the results at four levels. It gave twelve representative unit tests, twenty-eight functional cases traced to requirements, three decision tables for the rules with the most combinations, eight integration flows and twenty-seven security rules tests executed against an emulator. It evaluated real-time behaviour, recorded a negative result about a hanging suite, and then evaluated the language features separately, distinguishing sharply between what has been demonstrated and what has not. The aggregate is 954 passing tests out of 957, with three platform-specific failures reported rather than hidden. The final chapter draws conclusions and states what should happen next.
+This chapter described a testing strategy organised around two kinds of claim --- features work, and the system resists misuse --- and reported the results at four levels. It gave twelve representative unit tests, twenty-eight functional cases traced to requirements, three decision tables for the rules with the most combinations, eight integration flows and twenty-seven security rules tests executed against an emulator. It evaluated real-time behaviour, recorded a negative result about a hanging suite, and then evaluated the language features separately, distinguishing sharply between what has been demonstrated and what has not. The aggregate is 956 passing tests out of 959, with three platform-specific failures reported rather than hidden. The final chapter draws conclusions and states what should happen next.
 
 \chapter{Conclusion and Future Work}
 \thispagestyle{empty}
@@ -2854,7 +2893,9 @@ The project set out to build a marketplace that makes trust portable in a market
 
 The trust half is substantially complete and, more importantly, is enforced rather than merely implemented. Every read and write in the system passes through a rule evaluated by the database, and the rule set is small enough to read in one sitting: 484 lines, ending in a catch-all denial. Twenty-seven emulator tests attempt the attacks that matter --- self-promotion to administrator, forgery of one's own rating and verification status, assignment of a job one does not own, reading a conversation one is not part of, racing two assignments against one job --- and all twenty-seven are refused. The reputation aggregate is recomputed from review documents inside a transaction rather than accepted from the client, so a worker cannot edit the number that describes him. This is the claim the project is most confident in, because it is the one that was tested adversarially rather than demonstrated.
 
-The language half is integrated and functionally complete, and its quality is not yet established. The two-tier architecture works: the on-device summariser produces a summary with no network at all, the proxy path translates and summarises when it is reachable, and the application never shows an empty card. Script detection, script-aware sentence segmentation and an eighteen-language catalogue that is read from the database rather than compiled into the binary all function. What is missing is the thing a reader would most want to know: whether the summaries are any good. No trained summarisation model exists, so no ROUGE score has been computed, and no comparison against an abstractive baseline has been made. The project states this rather than obscuring it, and Chapter 5 defines the protocol by which the claim will be settled.
+The language half is integrated and functionally complete, and its quality is now partly established rather than merely asserted. Three tiers answer in order: a fine-tuned T5 v1.1 checkpoint served from the proxy, the proxy's extractive summariser when the model cannot answer, and an on-device summariser when the proxy itself is unreachable. The application never shows an empty card, which was the design goal. Script detection, script-aware sentence segmentation and an eighteen-language catalogue read from the database all function.
+
+What is still missing is measurement of the right kind. The model's evaluation was performed by its own training run on Yelp business reviews, labelled by an assistant, and it reports complaint capture on twenty-three of twenty-three complaint-bearing groups; it was not a ROUGE evaluation against a reference corpus, and it was not performed by QuickFix's own users. The comparison against a generative configuration of the same checkpoint has not been made either. Those are the gaps Chapter 5 sets out, and the protocol it defines is the one that would close them.
 
 Between those two halves sits an architectural finding that was not anticipated at the outset. The Backend-as-a-Service model enforces authorisation more convincingly than a student-written server would have, because there is no code path around it. But it cannot express three things that a marketplace eventually needs: a multi-document transaction with conditional reads across arbitrary collections, scheduled work, and a privileged fan-out write. The administrative deletion path runs directly into the first of these --- the rules permit an administrator to read applications but not notifications or private subcollections --- and the resolution, recording the refused clean-ups in the audit entry rather than failing or hiding them, is a workaround that should be read as a boundary marker. Any production version of this system needs a small privileged service for maintenance work. Knowing precisely where that boundary lies is, in our view, one of the more useful outcomes of the project.
 
@@ -2864,7 +2905,7 @@ On the objectives stated in Chapter 1: PO1 is met, with the full lifecycle imple
 
 \textbf{RQ1: Can a worker's reputation be made tamper-resistant using declarative database rules alone, without a trusted server performing the writes?} Yes, with one qualification. Rules can prevent a worker from writing his own aggregate rating, prevent a client from writing a review for a job that is not completed, prevent a duplicate review for the same job, and require that the review and the aggregate update commit together. They cannot prevent two simultaneous reviews from racing, because a rule cannot lock a document across two operations; the schema therefore introduces a revision counter that must increment in the same write. With that pattern, the answer is yes. The qualification is that the pattern is a workaround for an expressiveness limit, and every new concurrent operation needs its own instance of it.
 
-\textbf{RQ2: How does an extractive TF-IDF summariser compare with an abstractive model on short, informal, multilingual review text?} This question is not yet answered. The extractive summariser is deployed and its properties are known --- deterministic, always available, sentence-selecting, incapable of fabrication --- but no comparison has been run because no abstractive model has been trained or deployed. The comparison is specified in Section 5.8.3 and is the single most valuable piece of remaining work.
+\textbf{RQ2: How does an extractive TF-IDF summariser compare with an abstractive model on short, informal, multilingual review text?} Partly answered, and not in the direction the question anticipated. A trained T5 model is now deployed, but in evidence-selection mode: it chooses passages rather than generating prose, which places it between the extractive and abstractive poles rather than at the abstractive end. Measured against the extractive summariser, it is better at finding the passage that carries a specific complaint, and it is slower and depends on a service being reachable. It has not been compared against a generative configuration of the same checkpoint, and no ROUGE score exists for either. The full comparison is specified in Section 5.8.3 and remains the most valuable outstanding work.
 
 \textbf{RQ3: What is the minimum viable pipeline for translating and summarising reviews such that the result remains useful when the translation component is imperfect?} The pipeline is translate-then-summarise behind a proxy, with an on-device extractive fallback and the original text always available alongside the translation. Presenting the translation as a translation rather than as ground truth is what makes imperfect output usable: a reader who knows a sentence was machine-translated reads it differently from one who believes it is the reviewer's own words. The pipeline is implemented and demonstrated; how much usefulness survives a poor translation is unmeasured.
 
