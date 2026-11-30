@@ -11,10 +11,12 @@ QuickFix connects users with skilled local workers (plumbing, electrical, furnit
 - `docs/design/` — exported screen designs (HTML mockups)
 - `docs/firestore/` — Firestore security rules and indexes
 - `backend/` — seed data and server-side helpers
+- `backend/translation-proxy/` — Node/Express service the app calls for translation and review summaries
+- `backend/model-service/` — the trained T5 review-summary model, served over HTTP (see its README)
 
 ## Tech Stack
 
-Flutter · Firebase (Auth, Firestore) · Google Cloud Translation (via the Node/Express proxy) · React · Vite
+Flutter · Firebase (Auth, Firestore) · fine-tuned T5 v1.1 (review summaries, via the Node/Express proxy) · Google Cloud Translation (via the same proxy) · React · Vite
 
 ## Features
 
@@ -23,7 +25,7 @@ Flutter · Firebase (Auth, Firestore) · Google Cloud Translation (via the Node/
 - **Review language at sign-up** — during sign-up the app asks which language the user wants reviews translated into and the user picks from the available options. The choice is stored on the user profile (`preferredLanguage`) and can be changed later from Profile → App Language. The app's UI copy itself is English.
 - **Reviews in any language, translated on demand** — reviews keep their original language; when a viewer taps **Translate** under a review, it is translated into *the viewer's app language* (e.g. an Urdu viewer reading an English review). Only the submit-time translation into the reviewer's chosen language is persisted on the review; on-demand viewer translations are session-only.
 - **Not hard-coded multilingualism** — the list of selectable languages is data-driven: it comes from the admin-managed `languages` collection in Firestore, merged with the translation proxy's `GET /languages` (the languages the backend translation engine actually supports). Adding a language there makes it appear in the app without a code change or app release.
-- **ML-powered review understanding** — translation is machine learning, not a static dictionary: in production the app calls the translation proxy (`backend/translation-proxy`, neural MT via Google Cloud Translation); a zero-dependency statistical MT implementation (word Bayes model + phrase table + translation memory, trained at startup from a parallel corpus) is included in the demo. Reviews are also summarized with an extractive TF-IDF summarizer into 1 paragraph (≤ 4 reviews) or 2 paragraphs (more), shown as an "Overall summary" card above the review list, in the viewer's app language.
+- **ML-powered review understanding** — two trained/statistical components behind the same proxy. **Review summaries** come from a fine-tuned **T5 v1.1** checkpoint (`backend/model-service`) that selects up to two supporting passages per heading and returns them as `Praise:` / `Complaints:` paragraphs, translated into the viewer's language. When that service is not running, or has no confident passage, the proxy falls back to an extractive TF-IDF summariser, so the "Overall summary" card is never empty. **Translation** is neural MT via Google Cloud Translation in production; a zero-dependency statistical MT implementation (word Bayes model + phrase table + translation memory, trained at startup from a parallel corpus) is included in the demo.
 
 ## Interactive Demo (no account needed)
 
@@ -32,6 +34,45 @@ A self-contained, zero-dependency walkthrough of all the features above — ML t
 ```
 node docs/demo/server.js   # -> http://localhost:8090
 ```
+
+## Running the review-summary model
+
+The summariser is a separate process, so a demo needs three things running in
+order: the model, the proxy, then the app.
+
+```bash
+# 1. once: the 308 MB tensor file is not in git
+unzip ~/Downloads/QuickFix_V2_Model.zip model.safetensors -d backend/model-service
+
+# 2. once
+python -m pip install -r backend/model-service/requirements.txt
+cd backend/translation-proxy && npm install && cd ../..
+
+# 3. model service, on :8000
+cd backend/model-service && python -m uvicorn api:app --host 127.0.0.1 --port 8000
+
+# 4. proxy, on :8080 (another terminal)
+cd backend/translation-proxy && node index.js
+```
+
+`GET :8080/health` reports `{"ok":true,"model":true}` when the proxy can see the
+model. Then build the app pointing at the proxy:
+
+```bash
+flutter build apk --release \
+  --dart-define=SUMMARY_PROXY_URL=http://<laptop-lan-ip>:8080/summarize \
+  --dart-define=TRANSLATE_PROXY_URL=http://<laptop-lan-ip>:8080/translate
+```
+
+Use the laptop's LAN address, not `localhost` — on a phone, `localhost` is the
+phone. To run without the model, either don't start step 3 (the proxy falls back
+to its extractive summariser within a second) or start the proxy with
+`QF_MODEL_URL=""`.
+
+The model is English-only and takes the worker's trade as part of its prompt, so
+the app sends the first declared profession with each summary request. With no
+profession set, the extractive summary is used instead. `backend/model-service/README.md`
+covers the checkpoint, its limits and the evaluation it ships with.
 
 ## Seeding Firebase with full Pakistan data
 

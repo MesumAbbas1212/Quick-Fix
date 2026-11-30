@@ -1,0 +1,10 @@
+# The checkpoint itself. 308 MB of fp32 weights is not a repository artifact;
+# copy model.safetensors in from QuickFix_V2_Model.zip (see README.md).
+model.safetensors
+*.safetensors
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/

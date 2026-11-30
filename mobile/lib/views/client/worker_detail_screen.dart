@@ -479,6 +479,12 @@ class _WorkerDetailScreenState extends State<WorkerDetailScreen> {
         return FutureBuilder<List<String>>(
           future: _summaryService.summarize(
             workerName: widget.worker.fullName,
+            // The trained model takes the trade as part of its prompt; a worker
+            // with no declared profession leaves it out and gets the proxy's
+            // extractive summary instead.
+            category: widget.worker.professions.isEmpty
+                ? null
+                : jobCategoryLabel(widget.worker.professions.first),
             reviews: [
               for (final r in reviews)
                 (

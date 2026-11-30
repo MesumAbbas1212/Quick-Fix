@@ -1,9 +1,23 @@
 // Translation proxy: POST /translate with { q, target } -> { translated }
 // Server-side Cloud Translation API call; key never shipped to clients.
+//
+// Also fronts the trained review-summary model. The app posts to /summarize
+// here; this process decides whether the trained model answers or the built-in
+// extractive summariser does, so the mobile client only ever knows one URL.
 const express = require('express')
 const { Translate } = require('@google-cloud/translate').v2
 
-function createApp({ translator, timeoutMs = 8000 } = {}) {
+// Default the model service to localhost:8000 so a developer who started
+// uvicorn gets the trained model without setting anything. Set QF_MODEL_URL=""
+// explicitly to force the extractive path.
+// 6 s is deliberate: the Flutter client gives the proxy 8 s in total, so the
+// model must either answer or yield to the extractive summariser inside that
+// budget. A model that is merely slow should still produce a summary.
+const DEFAULT_MODEL_URL = process.env.QF_MODEL_URL === undefined
+  ? 'http://127.0.0.1:8000'
+  : process.env.QF_MODEL_URL
+
+function createApp({ translator, timeoutMs = 8000, modelClient, modelUrl = DEFAULT_MODEL_URL, modelTimeoutMs = 6000 } = {}) {
 const app = express()
 app.use(express.json({ limit: '1mb' }))
 const translate = translator === undefined
@@ -16,7 +30,42 @@ const timed = async (operation) => {
 }
 const validTarget = (target) => typeof target === 'string' && /^[A-Za-z][A-Za-z0-9-]{0,34}$/.test(target)
 const providerError = (res, error) => res.status(error.code === 'PROVIDER_TIMEOUT' ? 504 : 502).json({ error: error.code === 'PROVIDER_TIMEOUT' ? 'Translation provider timed out' : 'Translation provider unavailable' })
-app.get('/health', (_req, res) => res.json({ ok: true }))
+
+// ------------------------------------------------- trained model (optional)
+// A missing or failing model is not an error: the extractive summariser below
+// still answers, which is what keeps the summary card populated offline.
+const model = modelClient === undefined
+  ? (modelUrl ? async (payload) => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), modelTimeoutMs)
+      try {
+        const response = await fetch(`${modelUrl.replace(/\/+$/, '')}/summarize`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload), signal: controller.signal,
+        })
+        return response.ok ? await response.json() : null
+      } finally { clearTimeout(timer) }
+    } : null)
+  : modelClient
+
+// The checkpoint's two headings hold quoted source passages, or the literal
+// string "None" when nothing was selected confidently. Labelling them is what
+// lets a reader tell praise from complaint without the app knowing the schema.
+function headingsToParagraphs(payload) {
+  if (!payload || typeof payload !== 'object') return []
+  const heading = (value) => {
+    const text = typeof value === 'string' ? value.trim() : ''
+    return text && text.toLowerCase() !== 'none' ? text : ''
+  }
+  const good = heading(payload.advantages)
+  const bad = heading(payload.disadvantages)
+  const paragraphs = []
+  if (good) paragraphs.push(`Praise: ${good}`)
+  if (bad) paragraphs.push(`Complaints: ${bad}`)
+  return paragraphs
+}
+
+app.get('/health', (_req, res) => res.json({ ok: true, model: Boolean(model) }))
 
 // v2 returns [Language[], apiResponse], with {code, name}, NOT v3 languageCode.
 // English display names are UI labels, not a forced review-translation target.
@@ -45,13 +94,23 @@ app.post('/translate', async (req, res) => {
 })
 
 // ========================================================= summarization
-// POST /summarize with { workerName, reviews: [{text, lang, rating}], target }
-// -> { paragraphs: [..], method, count }
+// POST /summarize with { workerName, reviews: [{text, lang, rating}], target,
+//                       category? } -> { paragraphs: [..], method, count }
 //
-// Extractive ML summary: every review is brought into the target language
-// (neural MT when the key is configured), split into sentences, scored with
-// TF-IDF plus sentiment lexicons, and the top sentences are emitted —
-// 1 paragraph for <=4 reviews, 2 paragraphs for more.
+// Two tiers, in this order:
+//
+//   1. t5-evidence  the trained checkpoint (backend/model-service). It returns
+//      up to two quoted passages per heading, which are labelled and, when the
+//      reader is not reading English, translated. Used only when the request
+//      carries a category, because the category is part of its prompt.
+//   2. tf-idf-extractive  every review is brought into the target language
+//      (neural MT when the key is configured), split into sentences, scored
+//      with TF-IDF plus sentiment lexicons, and the top sentences emitted —
+//      1 paragraph for <=4 reviews, 2 paragraphs for more.
+//
+// Tier 1 is skipped whenever it cannot answer: no category, no model service,
+// a timeout, an over-length group, or "None" for both headings. The response
+// is therefore never empty because of a model problem.
 
 const STOP = new Set([
   'the', 'a', 'an', 'is', 'are', 'was', 'were', 'of', 'and', 'or', 'to',
@@ -147,32 +206,60 @@ function summarizeReviews({ workerName, texts, target }) {
   return { paragraphs, method: 'tf-idf-extractive', count: n }
 }
 
+// Bring every review into `lang`, keeping its rating. Reviews already in that
+// language pass through untouched; without a translator, reviews in another
+// language are kept only when none match, which is the pre-existing behaviour.
+const toLanguage = async (reviews, lang) => {
+  if (!translate) {
+    const matching = reviews.filter((r) => r.lang === lang)
+    return matching.length ? matching : reviews
+  }
+  return timed(Promise.all(
+    reviews.map(async (r) => {
+      if (r.lang === lang) return { text: r.text, rating: r.rating }
+      try {
+        const [t] = await translate.translate(r.text, lang)
+        return { text: t, rating: r.rating }
+      } catch {
+        return { text: r.text, rating: r.rating }
+      }
+    }),
+  ))
+}
+
 app.post('/summarize', async (req, res) => {
-  const { workerName, reviews, target = 'en' } = req.body || {}
+  const { workerName, reviews, target = 'en', category } = req.body || {}
   if (!Array.isArray(reviews) || reviews.length === 0 || reviews.length > 500 || !validTarget(target) || reviews.some((review) => !review || typeof review.text !== 'string' || !review.text.trim() || review.text.length > 10000 || typeof review.rating !== 'number' || !Number.isFinite(review.rating) || review.rating < 1 || review.rating > 5)) {
     return res.status(400).json({ error: 'Missing "reviews" array' })
   }
+  if (category !== undefined && (typeof category !== 'string' || category.length > 100)) {
+    return res.status(400).json({ error: '"category" must be a short string' })
+  }
   try {
-    let texts
-    if (translate) {
-      // neural MT: bring every review into the target language first
-      texts = await timed(Promise.all(
-        reviews.map(async (r) => {
-          if (r.lang === target) return { text: r.text, rating: r.rating }
-          try {
-            const [t] = await translate.translate(r.text, target)
-            return { text: t, rating: r.rating }
-          } catch {
-            return { text: r.text, rating: r.rating }
-          }
-        }),
-      ))
-    } else {
-      // no key: summarize reviews already in the target language
-      texts = reviews.filter((r) => r.lang === target)
-      if (!texts.length) texts = reviews
+    // 1. Trained model, when configured and the request names a category.
+    //    The checkpoint is English-only, so it needs English input and an
+    //    English (or translatable) output; otherwise the extractive path is
+    //    the better answer and we fall through to it.
+    const englishReady = Boolean(translate) || reviews.every((r) => r.lang === 'en')
+    const canUseModel = Boolean(model) && typeof category === 'string' && category.trim().length > 0
+      && englishReady && (target === 'en' || Boolean(translate))
+    if (canUseModel) {
+      const english = await toLanguage(reviews, 'en')
+      try {
+        const payload = await model({ category: category.trim(), reviews: english.map((r) => r.text) })
+        const paragraphs = headingsToParagraphs(payload)
+        if (paragraphs.length) {
+          const localized = target === 'en' ? paragraphs : await timed(Promise.all(paragraphs.map(async (p) => {
+            try { const [t] = await translate.translate(p, target); return t } catch { return p }
+          })))
+          return res.json({ paragraphs: localized, method: 't5-evidence', count: reviews.length })
+        }
+      } catch {
+        // Model unreachable, timed out, or refused the group: use the fallback.
+      }
     }
-    res.json(summarizeReviews({ workerName: workerName || 'the worker', texts, target }))
+    // 2. Extractive fallback: TF-IDF over sentences in the target language.
+    res.json(summarizeReviews({ workerName: workerName || 'the worker', texts: await toLanguage(reviews, target), target }))
   } catch (err) {
     providerError(res, err)
   }

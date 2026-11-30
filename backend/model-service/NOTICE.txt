@@ -1,0 +1,4 @@
+This checkpoint contains a modified version of Google T5 v1.1 Small, published under the Apache License, Version 2.0.
+Base model: https://huggingface.co/google/t5-v1_1-small
+Base revision: 8a88af75516269158a3aa488d1abdfd3d5e4ee49
+Modifications: additional fine-tuning on service reviews, a clause-evidence network, and a two-heading inference procedure for the QuickFix academic project.

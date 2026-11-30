@@ -121,6 +121,32 @@ void main() {
     final result = await SummaryService(client: client, proxyUrl: 'https://proxy.example/summarize').summarize(workerName: 'Demo', reviews: [_rev('Good careful work')], target: 'bal');
     expect(result, ['Provider summary in the chosen language']);
   });
+  test('a supplied category reaches the proxy, which the trained model needs', () async {
+    Map<String, dynamic>? sent;
+    final client = MockClient((request) async {
+      sent = jsonDecode(request.body) as Map<String, dynamic>;
+      return http.Response(jsonEncode({'paragraphs': ['Praise: “Fixed the fridge.”'], 'method': 't5-evidence'}), 200,
+          // Without the charset the mock encodes as latin1, which cannot carry
+          // the model's typographic quotes, and the client falls back.
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    });
+    final result = await SummaryService(client: client, proxyUrl: 'https://proxy.example/summarize')
+        .summarize(workerName: 'Demo', reviews: [_rev('Fixed the fridge.')], target: 'en', category: 'Appliance Repair');
+    expect(sent?['category'], 'Appliance Repair');
+    expect(sent?['target'], 'en');
+    expect(result, ['Praise: “Fixed the fridge.”']);
+  });
+  test('an absent or blank category is not sent, so the proxy uses its own summariser', () async {
+    final seen = <Map<String, dynamic>>[];
+    final client = MockClient((request) async {
+      seen.add(jsonDecode(request.body) as Map<String, dynamic>);
+      return http.Response(jsonEncode({'paragraphs': ['Extractive summary']}), 200);
+    });
+    final service = SummaryService(client: client, proxyUrl: 'https://proxy.example/summarize');
+    await service.summarize(workerName: 'Demo', reviews: [_rev('Good careful work.')], target: 'en');
+    await service.summarize(workerName: 'Demo', reviews: [_rev('Good careful work.')], target: 'en', category: '   ');
+    expect(seen.every((body) => !body.containsKey('category')), isTrue);
+  });
   test('a hung optional summary proxy falls back after a bounded request', () async {
     final pending = Completer<http.Response>();
     final client = MockClient((_) => pending.future);

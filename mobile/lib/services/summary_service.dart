@@ -28,10 +28,15 @@ class SummaryService {
 
   /// Summarizes [reviews] into 1-2 paragraphs in [target] for
   /// [workerName].
+  ///
+  /// [category] is the worker's trade ("Plumbing", "Cleaning"). The trained
+  /// model takes it as part of its prompt, so omitting it makes the proxy fall
+  /// back to its extractive summariser rather than guess.
   Future<List<String>> summarize({
     required String workerName,
     required List<ReviewInput> reviews,
     required String target,
+    String? category,
   }) async {
     if (reviews.isEmpty) return const [];
 
@@ -43,6 +48,8 @@ class SummaryService {
           body: jsonEncode({
             'workerName': workerName,
             'target': target,
+            if (category != null && category.trim().isNotEmpty)
+              'category': category.trim(),
             'reviews': [
               for (final r in reviews)
                 {'text': r.text, 'lang': r.lang, 'rating': r.rating},

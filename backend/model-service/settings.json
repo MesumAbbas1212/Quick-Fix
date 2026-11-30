@@ -1,0 +1,6 @@
+{
+  "mode": "evidence",
+  "threshold": 0.78,
+  "margin": 0.1,
+  "solo_weight": 0.35
+}
