@@ -1,0 +1,409 @@
+This chapter describes how the requirements were turned into a structure: the architecture and the reasoning behind it, the design models that carry the behaviour, the data design, and the domain model that ties the two together.
+
+\section{Architectural Design}
+
+The system uses a two-tier architecture: a presentation tier that also carries the application logic, and a managed data tier in which every access decision is evaluated. There is no application server written by the project team. Figure~\ref{fig:architecture} shows the arrangement.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  b/.style={draw, rounded corners=2pt, align=center, minimum height=1.1cm,
+            text width=3.1cm, fill=white, inner sep=3pt},
+  a/.style={-{Latex[length=2mm]}, semithick},
+  lbl/.style={font=\scriptsize\itshape, inner sep=1pt}]
+
+% --- presentation tier ---
+\node[b] (client) at (0,0)   {\textbf{Client application}\\Flutter, Android};
+\node[b] (worker) at (4.0,0) {\textbf{Worker application}\\Flutter, Android};
+\node[b] (admin)  at (8.0,0) {\textbf{Admin dashboard}\\React, TypeScript};
+
+% --- service tier (managed) ---
+\node[b] (auth)  at (0,-3.0)  {\textbf{Authentication}\\email and password,\\session tokens};
+\node[b] (db)    at (4.0,-3.0){\textbf{Cloud Firestore}\\18 collections,\\real-time streams};
+\node[b] (rules) at (8.0,-3.0){\textbf{Security rules}\\484 lines,\\default deny};
+
+\node[draw, dashed, rounded corners=4pt, inner sep=9pt, fit=(auth)(db)(rules)] (baas) {};
+% Band caption sits under the band so it cannot collide with the arrows.
+\node[font=\scriptsize\bfseries, anchor=north] at (4.0,-4.05) {Managed back end --- Firebase};
+
+\draw[a] (client) -- (auth);
+\draw[a] (worker) -- (auth);
+\draw[a] (client) -- (db);
+\draw[a] (worker) -- (db);
+\draw[a] (admin)  -- (db);
+\draw[a] (rules)  -- (db);
+
+\end{tikzpicture}
+\caption{Two-tier architecture. The presentation tier carries both the interface and the application logic; the data tier is managed infrastructure, and the security rules are evaluated inside it on every operation rather than in the client.}
+\label{fig:architecture}
+\end{figure}
+
+The presentation tier contains three clients. The client and worker applications are the same Flutter binary, distinguished at runtime by the role on the signed-in user's profile; this is why the module list in Chapter~1 describes two experiences over one codebase rather than two applications. The administrative dashboard is a separate React application, because its interaction model (dense tables, bulk filtering, desktop viewports) is different enough that sharing a codebase would have constrained both.
+
+The data tier is Firebase. Authentication issues and validates the tokens. Firestore stores every document and propagates changes to subscribers. The security rules are a declarative program evaluated inside Firestore on each operation, which is the property that makes the architecture defensible: there is no code path by which a client can reach the data without passing through the rules.
+
+\subsection{Justification of the Backend-as-a-Service Choice}
+
+Three arguments supported the decision, and one argued against it.
+
+In favour: the real-time requirement is met natively. A chat feature written against a conventional server requires a WebSocket layer, a connection registry, a fan-out mechanism and a reconnection strategy, all of which must be operated. Firestore's snapshot streams provide the same behaviour as a subscription, and the SDK handles reconnection. For a two-person project with no operations budget, that is decisive.
+
+In favour: authorisation is centralised in a single artefact. Every access decision lives in one 484-line file that can be read end to end, reviewed, and tested against an emulator. In a conventional design the same decisions would be scattered across route handlers, middleware and database queries, and the only way to be confident about them would be to audit the whole server.
+
+In favour: the cost at this scale is zero. The free tier covers the read and write volume of a demonstration and a pilot.
+
+Against: some operations cannot be expressed. Rules cannot perform a multi-document transaction with conditional reads across collections, cannot run on a schedule, and cannot fan out a write to an unbounded number of documents. The project encountered this boundary concretely: deleting a job requires reading its applications, which rules permit, and reading its notifications and private subcollections, which they do not. The resolution (make the optional clean-ups best-effort and record what was skipped in the audit entry) is documented with the deletion algorithm in Chapter~4. It is a workaround rather than a solution, and it is the strongest argument that a production version of this system would eventually need a server for privileged maintenance work.
+
+\subsection{Layer Responsibilities}
+
+Table~\ref{tab:layers} maps the modules of Chapter~1 onto the layers of this architecture. The table exists because the layer boundaries are what the security argument rests on: the presentation layer holds no authority, and every decision it makes is re-checked by the policy layer.
+
+\begin{table}[htbp]
+\centering
+\caption{Mapping of modules onto architectural layers}
+\label{tab:layers}
+\small
+\begin{tabular}{|L{2.9cm}|L{2.6cm}|L{7.9cm}|}
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{Layer} & \textbf{Modules} & \textbf{Responsibility} \\
+\hline
+Presentation & 1--7 (screens) & Rendering, input validation, navigation, optimistic feedback. Holds no authority; every decision it makes is re-checked below. \\
+\hline
+Application logic (client) & 1--6 (services) & Serialisation, query construction, transactions, error translation into user-facing messages. \\
+\hline
+Data access & Firestore SDK & Subscription management, offline cache, retry. \\
+\hline
+Policy & Security rules & The authoritative decision on every read and write. \\
+\hline
+Storage & Firestore & Documents, indexes, real-time propagation. \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Design Models}
+
+Four models carry the behaviour of the system. Each is given with the decision it records rather than as a decoration: a diagram that does not settle an argument is not worth the page it occupies.
+
+\subsection{Activity Diagram}
+
+Figure~\ref{fig:activity} describes the main success scenario of posting and hiring, with the two branches that matter: the client abandoning an open job, and the assignment racing with a withdrawal.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  node distance=0.62cm,
+  % Hyphenation inside a rounded box looks like a typo; the boxes are wide
+  % enough to break at spaces instead.
+  act/.style={draw, rounded corners=8pt, align=center, text width=5.6cm,
+              minimum height=0.72cm, fill=white, inner sep=3pt},
+  dec/.style={draw, diamond, aspect=2.4, align=center, fill=white,
+              inner sep=1pt, text width=3.6cm},
+  st/.style={circle, draw, fill=black, minimum size=0.28cm, inner sep=0pt},
+  en/.style={circle, draw, thick, minimum size=0.42cm, inner sep=0pt},
+  a/.style={-{Latex[length=1.8mm]}, semithick}]
+\hyphenpenalty=10000 \exhyphenpenalty=10000
+
+\node[st] (start) at (0,0) {};
+\node[act, below=of start] (p1) {Client completes profile and selects location};
+\node[act, below=of p1] (p2) {Composes job: category, description, budget, date, photographs};
+\node[dec, below=0.55cm of p2] (d1) {Form valid?};
+\node[act, below=0.6cm of d1] (p3) {Job created with status \textit{open}};
+\node[act, below=of p3] (p4) {Workers see the job on their ranked board};
+\node[act, below=of p4] (p5) {Worker submits an application with a message};
+\node[dec, below=0.55cm of p5] (d2) {Client selects an applicant?};
+\node[act, below=0.6cm of d2] (p6) {Atomic commit: job assigned, one accepted, rest declined};
+\node[act, below=of p6] (p7) {Parties chat; worker advances to \textit{in progress}};
+\node[act, below=of p7] (p8) {Worker marks \textit{completed}; client reviews};
+\node[act, below=of p8] (p9) {Aggregate rating and rank recomputed};
+\node[en, below=0.5cm of p9] (stop) {};
+
+\node[act, right=1.3cm of d1, text width=3.0cm] (fix) {Show the failing field};
+\node[act, right=1.3cm of d2, text width=3.0cm] (canc) {Client cancels; status \textit{cancelled}};
+
+\draw[a] (start) -- (p1);
+\draw[a] (p1) -- (p2);
+\draw[a] (p2) -- (d1);
+\draw[a] (d1) -- node[right, font=\scriptsize]{yes} (p3);
+\draw[a] (d1) -- node[above, font=\scriptsize]{no} (fix);
+\draw[a] (fix.north) |- (p2.east);
+\draw[a] (p3) -- (p4);
+\draw[a] (p4) -- (p5);
+\draw[a] (p5) -- (d2);
+\draw[a] (d2) -- node[right, font=\scriptsize]{yes} (p6);
+\draw[a] (d2) -- node[above, font=\scriptsize]{no} (canc);
+\draw[a] (p6) -- (p7);
+\draw[a] (p7) -- (p8);
+\draw[a] (p8) -- (p9);
+\draw[a] (p9) -- (stop);
+\end{tikzpicture}
+\caption{Activity diagram for the main success scenario of posting and hiring, with the validation loop and the cancellation branch.}
+\label{fig:activity}
+\end{figure}
+
+\subsection{Sequence Diagram}
+
+Figure~\ref{fig:sequence} shows the assignment operation, which is the most concurrency-sensitive interaction in the system. The client does not write directly to Firestore in several separate calls; it performs one transaction that the rules evaluate as a unit. A denial on any write discards all of them, so a job can never be half-assigned.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  hd/.style={draw, rounded corners=2pt, align=center, minimum width=2.1cm,
+             minimum height=0.6cm, fill=black!8},
+  msg/.style={-{Latex[length=1.8mm]}, semithick},
+  ret/.style={-{Latex[length=1.8mm]}, dashed, semithick},
+  lbl/.style={font=\scriptsize, inner sep=1.5pt, fill=white}]
+
+\node[hd] (c) at (0,0)    {Client app};
+\node[hd] (f) at (4.4,0)  {Firestore};
+\node[hd] (r) at (8.8,0)  {Security rules};
+\node[hd] (w) at (13.2,0) {Worker app};
+
+\foreach \x in {0,4.4,8.8,13.2} {
+  \draw[dashed, black!45] (\x,-0.35) -- (\x,-9.4);
+}
+
+\draw[msg] (0,-1.0) -- node[lbl, above]{select applicant} (4.4,-1.0);
+\draw[msg] (4.4,-1.6) -- node[lbl, above]{begin transaction} (8.8,-1.6);
+\draw[msg] (8.8,-2.2) -- node[lbl, above]{read job: owner? status open?} (4.4,-2.2);
+\draw[ret] (4.4,-2.8) -- node[lbl, above]{job document} (8.8,-2.8);
+\draw[msg] (8.8,-3.4) -- node[lbl, above]{read application: still pending?} (4.4,-3.4);
+\draw[ret] (4.4,-4.0) -- node[lbl, above]{application document} (8.8,-4.0);
+\draw[msg] (8.8,-4.6) -- node[lbl, above]{read applicants for job} (4.4,-4.6);
+\draw[ret] (4.4,-5.2) -- node[lbl, above]{application set} (8.8,-5.2);
+\draw[msg] (8.8,-5.8) -- node[lbl, above]{commit: job, 1 accept, n declines} (4.4,-5.8);
+\draw[ret] (4.4,-6.4) -- node[lbl, above]{allow, or deny the batch} (8.8,-6.4);
+\draw[ret] (4.4,-7.0) -- node[lbl, above]{committed revision} (0,-7.0);
+\draw[msg] (4.4,-7.8) -- node[lbl, above]{snapshot push} (13.2,-7.8);
+\draw[msg] (4.4,-8.4) -- node[lbl, above]{snapshot push} (0,-8.4);
+\end{tikzpicture}
+\caption{Sequence diagram for atomic assignment. The rules evaluate the whole batch, so a job can never be half-assigned.}
+\label{fig:sequence}
+\end{figure}
+
+\subsection{Class Diagram}
+
+Figure~\ref{fig:class} shows the six core domain models and their relationships. Every model is immutable, and every model has an explicit pair of conversion methods so that the wire format is confined to one file per entity. Relationships are logical, expressed through identifier fields rather than object references, because the store is a document database.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  cls/.style={draw, fill=white, inner sep=2pt, anchor=north west},
+  rel/.style={semithick},
+  lab/.style={font=\scriptsize, inner sep=1.5pt, fill=white}]
+
+% JobModel is the hub: it is the only entity that three others point at, so
+% it sits in the middle row and the connectors fan downward instead of
+% crossing the whole figure.
+\node[cls] (user) at (0,0) {\begin{tabular}{@{}l@{}}
+\textbf{UserModel}\\
+\hline
+uid : String\\
+fullName : String\\
+email : String\\
+role : String\\
+blocked : bool\\
+createdAt : DateTime\\
+\end{tabular}};
+
+\node[cls] (prof) at (9.2,0) {\begin{tabular}{@{}l@{}}
+\textbf{WorkerProfile}\\
+\hline
+uid : String\\
+professions : List\\
+rating : double\\
+completedJobs : int\\
+reviews : int\\
+verification : Summary\\
+serviceRadiusKm : int\\
+\end{tabular}};
+
+\node[cls] (job) at (4.6,-4.2) {\begin{tabular}{@{}l@{}}
+\textbf{JobModel}\\
+\hline
+id : String\\
+userId : String\\
+workerId : String?\\
+category : enum\\
+status : enum\\
+budgetMin/Max : double\\
+location : GeoPoint\\
+images : List\\
+\end{tabular}};
+
+\node[cls] (req) at (0,-8.6) {\begin{tabular}{@{}l@{}}
+\textbf{JobRequest}\\
+\hline
+id : String\\
+jobId : String\\
+workerId : String\\
+userId : String\\
+status : enum\\
+message : String?\\
+\end{tabular}};
+
+\node[cls] (conv) at (4.6,-8.6) {\begin{tabular}{@{}l@{}}
+\textbf{ChatMessage}\\
+\hline
+id : String\\
+senderId : String\\
+receiverId : String\\
+text : String\\
+isRead : bool\\
+createdAt : DateTime\\
+\end{tabular}};
+
+\node[cls] (rev) at (9.2,-8.6) {\begin{tabular}{@{}l@{}}
+\textbf{ReviewModel}\\
+\hline
+id : String\\
+jobId : String\\
+reviewerId : String\\
+workerId : String\\
+rating : double\\
+originalText : String\\
+originalLang : String\\
+\end{tabular}};
+
+\draw[rel] (user.east) -- node[lab, above]{1 : 1} (prof.west);
+\draw[rel] (job.south west) -- node[lab, above, sloped]{1 : n} (req.north);
+\draw[rel] (job.south) -- node[lab, right]{1 : n} (conv.north);
+\draw[rel] (job.south east) -- node[lab, above, sloped]{1 : 1} (rev.north);
+\draw[rel] (prof.south) -- node[lab, right]{1 : n} (rev.north east);
+\end{tikzpicture}
+\caption{Class diagram of the six core domain models. Relationships are logical, expressed through identifier fields rather than object references, because the store is a document database.}
+\label{fig:class}
+\end{figure}
+
+\subsection{State Transition Diagram}
+
+A job's status is the single most consequential field in the schema, because the rules use it to decide what each party may do. Figure~\ref{fig:state} gives the permitted transitions. Once a job leaves \textit{open} the client can no longer cancel it through the ordinary path, because a worker has committed time; administrative cancellation remains available.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  s/.style={draw, rounded corners=10pt, minimum width=2.5cm, minimum height=0.85cm,
+            align=center, fill=white},
+  a/.style={-{Latex[length=1.9mm]}, semithick},
+  lab/.style={font=\scriptsize, inner sep=2pt, fill=white}]
+
+% The main path runs vertically; every route into "cancelled" arrives from
+% the left, so the three cancellation arrows fan out without crossing.
+\node[s] (open)     at (0,0)    {\textit{open}};
+\node[s] (assigned) at (0,-2.4) {\textit{assigned}};
+\node[s] (prog)     at (0,-4.8) {\textit{in progress}};
+\node[s] (done)     at (0,-7.2) {\textit{completed}};
+\node[s] (canc)     at (5.4,-2.4){\textit{cancelled}};
+
+\draw[a] (open.south)     -- node[lab, right]{client assigns}    (assigned.north);
+\draw[a] (assigned.south) -- node[lab, right]{worker starts}     (prog.north);
+\draw[a] (prog.south)     -- node[lab, right]{worker completes}  (done.north);
+
+\draw[a] (open.east)  -- node[lab, above, sloped]{client cancels} (canc.north west);
+\draw[a] (assigned.east) -- node[lab, above]{admin cancels}       (canc.west);
+\draw[a] (prog.east)  -- node[lab, below, sloped]{admin cancels} (canc.south west);
+\end{tikzpicture}
+\caption{Job state transitions. Once a job leaves \textit{open} the client can no longer cancel it through the ordinary path; administrative cancellation remains available.}
+\label{fig:state}
+\end{figure}
+
+\section{Data Design}
+
+Cloud Firestore is a document store. Data is organised into collections of documents, each document a map of fields to values, with subcollections nested beneath documents. There is no schema enforced by the store; the shape is enforced by the rules and by the client's models. Queries are shallow: a query on a collection does not return its subcollections. Each query must be served by an index, either the automatic single-field index or a composite index declared in advance.
+
+Three structural decisions follow from those properties.
+
+\textbf{Referencing rather than embedding} is used wherever a record is large, mutable, or shared between parents. A job references its client and worker by identifier rather than embedding either profile, because a profile changes independently of the job and embedding it would require rewriting every historical job when a phone number changes.
+
+\textbf{Denormalisation is used only where a read would otherwise require a second round trip, and only for fields that are effectively immutable.} A conversation stores the last message and its timestamp so that the conversation list renders from one query. A review stores the reviewer's identifier rather than their name, because the name may change and the identifier does not.
+
+\textbf{Private data is separated into subcollections} whose rules grant narrower access than the parent. A job's exact map location lives at \texttt{jobs/\{jobId\}/private/location} rather than on the job document, because a worker who has not been hired should be able to see that a job is in Attock without seeing which house. The same pattern protects a user's address book and a worker's payout details.
+
+The schema comprises eighteen top-level collections plus a configuration document. Table~\ref{tab:collections} lists them with their purpose and access pattern.
+
+\begin{longtable}{|L{4.2cm}|L{4.4cm}|L{4.8cm}|}
+\caption{Top-level collections}\label{tab:collections}\\
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{Collection} & \textbf{Purpose} & \textbf{Access} \\
+\hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{Collection} & \textbf{Purpose} & \textbf{Access} \\
+\hline
+\endhead
+\texttt{users} & Identity, role, block flag, preferences & Self and administrator \\
+\hline
+\texttt{workers} & Professional profile, professions, rating, rank inputs & Public for browsing; write by owner \\
+\hline
+\texttt{workerVerifications} & Submitted identity documents and decision & Owner and administrator \\
+\hline
+\texttt{jobs} & The job document and its lifecycle & Open jobs to any signed-in user; assigned jobs to the parties \\
+\hline
+\texttt{jobRequests} & Applications from workers to jobs & Applicant, owner, administrator \\
+\hline
+\texttt{quotes} & Quotation on a job or inquiry & Owner and quoting worker \\
+\hline
+\texttt{quoteRequests} & Inquiry raised for quotations & Owner and responding workers \\
+\hline
+\texttt{conversations} & Chat thread metadata and unread state & The two participants \\
+\hline
+\texttt{reviews} & Ratings and free text, one per completed job & Public read; write by the client \\
+\hline
+\texttt{payments} & Recorded payment against a completed job & The two parties and administrator \\
+\hline
+\texttt{payouts} & Payout requests and their status & Owner and administrator \\
+\hline
+\texttt{disputes} & Raised dispute with its resolution & The two parties and administrator \\
+\hline
+\texttt{reports} & User-submitted report on content or behaviour & Reporter and administrator \\
+\hline
+\texttt{notifications} & In-app notification records & Addressee only \\
+\hline
+\texttt{categories} & Service catalogue & Public read; administrator write \\
+\hline
+\texttt{deletedJobs} & Audit record of administrative deletion & Administrator only \\
+\hline
+\texttt{accountDeletions} & Audit record of account erasure & Administrator only \\
+\hline
+\texttt{languages} & Language catalogue used by the interface & Public read; administrator write \\
+\hline
+\texttt{config} & Feature flags and the force-update record & Public read; administrator write \\
+\hline
+\end{longtable}
+
+Twenty-eight composite indexes are declared. They exist because Firestore refuses a query whose filter and sort combination has no supporting index, and because the alternative (fetching a superset and filtering on the client) would move work onto a device that cannot afford it. The most load-bearing are the job board query (status equality, category equality, creation time descending), the applicant query (job identifier equality, creation time), the report queue (status equality, creation time), and the notification query (receiver equality, read flag equality, creation time descending).
+
+\section{Domain Model}
+
+The domain model is the conceptual view of the same data: which entities exist, what they hold, and how they relate. It sits between the requirements of Chapter~2 and the class diagram of this chapter, and it is the artefact used when a new feature has to be placed somewhere.
+
+The six entities at the centre of the model are \texttt{UserModel}, \texttt{WorkerProfile}, \texttt{JobModel}, \texttt{JobRequest}, \texttt{ChatMessage} and \texttt{ReviewModel}. Each corresponds to a collection, and each identifier is a string generated by the client rather than an integer sequence, so that a document can be written offline and reconciled later.
+
+\begin{table}[htbp]
+\centering
+\caption{Domain entities and their relationships}
+\label{tab:domain}
+\small
+\begin{tabular}{|L{3.2cm}|L{4.6cm}|L{5.4cm}|}
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{Entity} & \textbf{Holds} & \textbf{Relationships} \\
+\hline
+UserModel & Identity, role, contact details, block flag & One-to-one with WorkerProfile for a worker; owns jobs as a client \\
+\hline
+WorkerProfile & Professions, rating, completed-job count, verification summary & One-to-one with UserModel; one-to-many with ReviewModel \\
+\hline
+JobModel & Category, description, budget range, location, status & Many-to-one with UserModel (owner); many-to-one with WorkerProfile once assigned \\
+\hline
+JobRequest & The application and its outcome & Many-to-one with JobModel; many-to-one with WorkerProfile \\
+\hline
+ChatMessage & Sender, receiver, text, read flag & Many-to-one with the job pair it belongs to \\
+\hline
+ReviewModel & Rating, free text, original language & One-to-one with JobModel; many-to-one with WorkerProfile \\
+\hline
+\end{tabular}
+\end{table}
+
+Three rules govern the model and are worth stating because they are not visible in the diagram. An entity is never deleted while a financial record depends on it: a completed job is retained, and an account deletion anonymises the identity fields rather than removing the history. A relationship is always by identifier, never by embedded object, so that a profile change does not require rewriting history. And every entity carries a creation timestamp, because almost every query in the system sorts by it.

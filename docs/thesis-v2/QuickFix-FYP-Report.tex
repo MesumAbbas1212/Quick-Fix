@@ -1,0 +1,273 @@
+%% =====================================================================
+%%  QuickFix -- Final Year Project Report
+%%  COMSATS University Islamabad, Attock Campus
+%%  BS Software Engineering, 7th Semester
+%%
+%%  Mesum Abbas    CIIT/FA23-BSE-048/ATK
+%%  Ubaid Hassan   CIIT/FA23-BSE-026/ATK
+%%  Supervisor:    Sir Umer Zia
+%%
+%%  Written against "Updated_Template_FYP_Docummentation__for_7th_and_8th
+%%  _semester_". The template's own preamble does not compile as shipped; the
+%%  fixes are marked with "% FIX" below and explained where they are made.
+%%
+%%  Compile with pdfLaTeX + BibTeX (Overleaf does both automatically).
+%% =====================================================================
+
+\documentclass[A4paper,12pt]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+
+\usepackage[centertags]{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{mathtools}
+\usepackage{latexsym}
+
+\usepackage{graphicx}
+\usepackage{epsfig}
+\usepackage{epstopdf}
+\usepackage[table,xcdraw]{xcolor}
+
+\usepackage{tocloft}
+\usepackage{setspace}
+\usepackage{ragged2e}
+\usepackage{sectsty}
+\usepackage{titlesec}
+\usepackage{etoolbox}
+
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{booktabs}
+\usepackage{threeparttable}
+\usepackage{tabularx}
+\usepackage{enumitem}
+
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{pdflscape}
+\usepackage{lscape}
+\usepackage{textpos}
+\usepackage[normalem]{ulem}
+\usepackage[labelsep=space]{caption}
+
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit, calc, backgrounds}
+
+% FIX 1: the template calls \newgeometry but never loads geometry, so the
+% build stops at "Undefined control sequence \newgeometry". The template's own
+% \usepackage[hmargin=1.4in,hmargin=1.4in]{geometry} repeats an option and is
+% overridden two lines later by \newgeometry, so the values below are the ones
+% that actually apply.
+\usepackage[hmargin=1.4in,vmargin=1in]{geometry}
+
+% FIX 2: \newcolumntype{a}{>{\columncolor{classicrose}}S{p{8.5cm}}} in the
+% template needs siunitx for S and a colour named classicrose that is never
+% defined. Nothing uses column type "a", so the line is dropped rather than
+% loaded with two packages it would take to satisfy it.
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlength{\tabcolsep}{4pt}
+
+% FIX 3: chapterbib is for one bibliography per chapter; this report has a
+% single reference list, and chapterbib rewrites \bibliography in a way that
+% breaks the template's own \begingroup block at the end. Dropped.
+% FIX 4: newlfont is obsolete and clashes with the current font setup. Dropped.
+% FIX 5: kantlipsum was loaded but never used. Dropped.
+
+\titlespacing{\section}{0pt}{\parskip}{-\parskip}
+\titlespacing{\subsection}{0pt}{\parskip}{-\parskip}
+\titlespacing{\subsubsection}{0pt}{\parskip}{-\parskip}
+
+\makeatletter
+\setlength{\@fptop}{0pt}
+\makeatother
+
+\sectionfont{\fontsize{13.5}{15}\selectfont}
+\subsectionfont{\fontsize{12.5}{15}\selectfont}
+\newgeometry{left=1.5in,right=1.0in,top=1in,bottom=1in}
+
+\theoremstyle{plain}
+\newtheorem{thm}{Theorem}[section]
+\newtheorem{cor}[thm]{Corollary}
+\newtheorem{lem}[thm]{Lemma}
+\newtheorem{Proposition}[thm]{Proposition}
+\newtheorem{opn}[thm]{}
+
+\renewcommand\cftchapfont{\fontsize{13}{13}\selectfont\bfseries}
+\renewcommand\cftsecfont{\fontsize{13}{13}\selectfont}
+\renewcommand\cftsubsecfont{\fontsize{13}{13}\selectfont}
+\renewcommand\cftloftitlefont{\fontsize{14.5}{14.5}\selectfont\bfseries}
+\renewcommand\cftlottitlefont{\fontsize{14.5}{14.5}\selectfont\bfseries}
+\renewcommand\cfttoctitlefont{\fontsize{14.5}{14.5}\selectfont\bfseries}
+
+\titleformat{\chapter}[display]{\filcenter\bfseries\fontsize{17}{17}\selectfont}{{\chaptername} \thechapter}{17pt}{}
+\titlespacing{\chapter}{0pt}{6ex plus 1fill}{10ex plus 1fill}
+
+\theoremstyle{definition}
+\newtheorem{defn}{Definition}[section]
+
+\renewcommand*\listfigurename{\par\hbox{LIST OF FIGURES \strut}\hrule height .05cm}
+\renewcommand*\listtablename{\par\hbox{LIST OF TABLES \strut}\hrule height .05cm}
+
+\theoremstyle{remark}
+\newtheorem{rem}{Remark}[section]
+
+\renewcommand{\cftpartleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftchapleader}{\cftdotfill{\cftdotsep}}
+\renewcommand\bibname{}
+
+\renewcommand\cftbeforetoctitleskip{0cm}
+\renewcommand\cftbeforeloftitleskip{0cm}
+\renewcommand\cftbeforelottitleskip{0cm}
+\renewcommand\cftaftertoctitleskip{0.5cm}
+\renewcommand\cftafterloftitleskip{0.5cm}
+\renewcommand\cftafterlottitleskip{0.5cm}
+
+\setlength\cftbeforechapskip{0pt}
+
+\numberwithin{equation}{section}
+\renewcommand{\theequation}{\thesection.\arabic{equation}}
+\renewcommand{\contentsname}{\hfill TABLE OF CONTENTS \hfill}
+\titleformat*{\section}{\large\bfseries}
+\titleformat*{\subsection}{\fontsize{4.6mm}{4.6mm}\selectfont\bfseries}
+
+\renewcommand*\cftfigpresnum{Fig~}
+\settowidth{\cftfignumwidth}{\textbf{Fig~00.00}}
+\renewcommand{\cftfigaftersnumb}{\hspace{0.5em}}
+\setlength{\cfttabnumwidth}{3.6em}
+\setlength\cfttabindent{0pt}
+\setlength\cftfigindent{0pt}
+
+% Body text: justified with a little extra stretch, which the template leaves
+% to the default and which produced a handful of overfull lines.
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlength{\emergencystretch}{2em}
+
+% Stick figure used by the use case diagram in Chapter 2.
+\tikzset{actor/.pic={
+  \draw[thick] (0,0.62) circle (0.13);
+  \draw[thick] (0,0.49) -- (0,0.14);
+  \draw[thick] (-0.20,0.38) -- (0.20,0.38);
+  \draw[thick] (0,0.14) -- (-0.18,-0.16);
+  \draw[thick] (0,0.14) -- (0.18,-0.16);
+}}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.4pt,
+  xleftmargin=0.6em,
+  xrightmargin=0.6em,
+  aboveskip=8pt,
+  belowskip=8pt,
+  numbers=left,
+  numberstyle=\tiny\color{black!55},
+  numbersep=6pt,
+}
+
+\makeatletter
+\def\@chapter[#1]#2{\ifnum \c@secnumdepth >\m@ne
+                         \refstepcounter{chapter}%
+                         \typeout{\@chapapp\space\thechapter.}%
+                         \addcontentsline{toc}{chapter}%
+                                   {\protect\numberline{\thechapter}#1}%
+                    \else
+                      \addcontentsline{toc}{chapter}{#1}%
+                    \fi
+                    \chaptermark{#1}%
+                    \if@twocolumn
+                      \@topnewpage[\@makechapterhead{#2}]%
+                    \else
+                      \@makechapterhead{#2}%
+                      \@afterheading
+                    \fi}
+\makeatother
+
+% hyperref last, so it does not interfere with the packages above; the
+% bibliography's \url entries need it.
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\let\oldthebibliography\thebibliography
+\let\endoldthebibliography\endthebibliography
+\renewenvironment{thebibliography}[1]{
+  \begin{oldthebibliography}{#1}
+    \setlength{\itemsep}{0em}
+}
+{
+  \end{oldthebibliography}
+}
+
+\begin{document}
+
+% INITIAL PAGES
+\input{sections/initial_pages}
+
+% CHAPTER 1
+\begin{spacing}{1.5}
+\pagenumbering{arabic}
+\chapter{Introduction}
+\thispagestyle{empty}
+\end{spacing}
+\newpage
+
+\begin{spacing}{1.5}
+\vspace{1cm}
+\input{sections/chapter1}
+\end{spacing}
+
+% CHAPTER 2
+\chapter{Project Requirements}
+\thispagestyle{empty}
+\newpage
+\begin{spacing}{1.5}
+\input{sections/chapter2}
+\end{spacing}
+
+% CHAPTER 3
+\chapter{System Overview}
+\thispagestyle{empty}
+\newpage
+\begin{spacing}{1.5}
+\input{sections/chapter3}
+\end{spacing}
+
+% CHAPTER 4
+\chapter{Implementation and Testing}
+\thispagestyle{empty}
+\newpage
+\begin{spacing}{1.5}
+\input{sections/chapter4}
+\end{spacing}
+\newpage
+
+% CHAPTER 5
+\chapter{Conclusion and Future Work}
+\thispagestyle{empty}
+\newpage
+\begin{spacing}{1.5}
+\input{sections/chapter5}
+\end{spacing}
+
+\clearpage
+\section*{References}
+\addcontentsline{toc}{chapter}{References}
+\begingroup
+  \renewcommand{\chapter}[2]{}
+  \bibliographystyle{plain}
+  \bibliography{project_references}
+\endgroup
+
+% APPENDIX
+\input{sections/appendix}
+
+\end{document}

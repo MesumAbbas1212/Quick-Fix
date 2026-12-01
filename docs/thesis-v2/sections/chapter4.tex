@@ -1,0 +1,228 @@
+This chapter describes how the design was implemented and how it was tested. It gives the four algorithms that carry the behaviour of the system, the external services the implementation depends on, and the testing that was performed.
+
+\section{Algorithm Design}
+
+Four algorithms carry the behaviour that distinguishes this system from a generic listing application. They are given here in pseudocode rather than as source, because the source is in the repository and the argument being made is about the procedure, not the syntax.
+
+\subsection{Weighted Match Score}
+
+This is the algorithm that implements FR-18. It is deliberately a weighted sum rather than a learned ranker, for the reasons given in Chapter~1: the weights can be explained to a worker who asks why a job was not shown to him, and they can be audited by reading eight lines of code.
+
+\begin{lstlisting}[caption={Weighted match score (Algorithm 4.1)},label={alg:match}]
+CONSTANT MAX_DISTANCE_KM <- 50.0
+WEIGHT_DISTANCE <- 0.4 ; WEIGHT_CATEGORY <- 0.3
+WEIGHT_BUDGET   <- 0.2 ; WEIGHT_RATING   <- 0.1
+
+FUNCTION Score(job, worker) -> REAL in [0,1]
+    d <- Haversine(job.location, worker.location) / 1000   // kilometres
+    IF d <= MAX_DISTANCE_KM THEN
+        sDistance <- 1.0 - (d / MAX_DISTANCE_KM)
+    ELSE
+        sDistance <- 0.0
+    END IF
+
+    IF job.category IN worker.professions THEN
+        sCategory <- 1.0
+    ELSE
+        sCategory <- 0.0
+    END IF
+
+    IF job.budgetMax >= worker.minBudget
+       AND job.budgetMin <= worker.maxBudget THEN
+        span     <- |job.budgetMax - job.budgetMin|
+        capacity <- |worker.maxBudget - worker.minBudget|
+        sBudget  <- CLAMP(span / capacity, 0.0, 1.0)
+    ELSE
+        sBudget <- 0.0
+    END IF
+
+    sRating <- CLAMP(worker.rating / 5.0, 0.0, 1.0)
+
+    RETURN WEIGHT_DISTANCE * sDistance
+         + WEIGHT_CATEGORY * sCategory
+         + WEIGHT_BUDGET   * sBudget
+         + WEIGHT_RATING   * sRating
+END FUNCTION
+\end{lstlisting}
+
+The distance component is normalised against a fifty-kilometre radius and falls to zero beyond it, so a job at the edge of the radius contributes nothing but is still visible. The category component is binary: a job outside the worker's declared professions scores zero on that term but is not excluded, which is why the all-jobs view still works.
+
+\subsection{Rank Derivation}
+
+This is the algorithm behind FR-38. Rank is derived from completed jobs within a trailing twelve-month window rather than from lifetime counts or from the rating, because a worker with a 5.0 average from two jobs should not outrank a worker with a 4.6 average from four hundred.
+
+\begin{lstlisting}[caption={Rank derivation (Algorithm 4.2)},label={alg:rank}]
+CONSTANT TIERS <- [ (Apprentice, 0), (Journeyman, 156),
+                    (Expert, 312), (Master, 468), (Grandmaster, 624) ]
+
+FUNCTION Rank(worker) -> TIER
+    n <- COUNT jobs WHERE workerId = worker.uid
+                       AND status = completed
+                       AND completedAt >= NOW - 12 months
+    rank <- TIERS[0]
+    FOR EACH (name, threshold) IN TIERS DO
+        IF n >= threshold THEN rank <- (name, threshold)
+    END FOR
+    RETURN rank
+END FUNCTION
+\end{lstlisting}
+
+The threshold of one hundred and fifty-six completed jobs per year corresponds to three jobs a week across a full working year. It was chosen so that the ladder is reachable by a full-time worker and not by a casual one, and it is a single constant that an administrator could change without touching the rest of the system.
+
+\subsection{Transactional Rating Aggregation}
+
+This is the algorithm behind FR-32, and it is the clearest example of a rule constraint shaping a procedure. A worker must not be able to write his own aggregate, so the aggregate is computed by the client that submits the review, inside the same transaction, under a rule that permits the review write and the aggregate write only together.
+
+\begin{lstlisting}[caption={Rating aggregation (Algorithm 4.3)},label={alg:rating}]
+FUNCTION SubmitReview(client, job, rating, text)
+    PRECONDITION job.userId = client.uid
+             AND job.status = completed
+             AND NOT EXISTS review WHERE jobId = job.id
+
+    RUN TRANSACTION:
+        worker <- READ workers/job.workerId
+        prior  <- worker.reviews            // count of contributing reviews
+        mean   <- worker.rating
+        newMean<- ((mean * prior) + rating) / (prior + 1)
+
+        WRITE reviews/{newId} WITH { jobId, reviewerId: client.uid,
+              workerId: job.workerId, rating, originalText: text,
+              originalLang: Detect(text), createdAt: SERVER_TIME }
+
+        WRITE workers/job.workerId WITH {
+              rating: newMean, reviews: prior + 1,
+              ratingReviewId: newId }
+    COMMIT
+END FUNCTION
+\end{lstlisting}
+
+The revision counter exists because a rule cannot lock a document across two operations. Two reviews submitted simultaneously would each read the same previous aggregate and each write a different new one; the counter makes the second write fail rather than silently win.
+
+\subsection{Cascade Deletion with Best-Effort Clean-ups}
+
+This is the algorithm behind FR-42, and it is where the architecture's boundary becomes visible. Deleting a job must remove its applications, but it must not remove the payments and reviews that depend on it, because those are a counterparty's financial and reputational history. The audit entry is written in the same transaction as the deletion, so a deletion cannot happen without a record of who performed it and why.
+
+\begin{lstlisting}[caption={Cascade deletion with best-effort clean-ups (Algorithm 4.4)},label={alg:cascade}]
+FUNCTION DeleteJob(admin, jobId, reason)
+    PRECONDITION admin.role = admin
+
+    // Required read: if this fails, delete nothing.
+    requests <- QUERY jobRequests WHERE jobId = jobId
+    IF requests FAILED THEN
+        ABORT "Delete stopped while reading related records"
+    END IF
+
+    // Optional clean-ups: a rules denial is recorded, not fatal.
+    skipped <- []
+    notifications <- TRY QUERY notifications WHERE refId = jobId
+                     CATCH -> skipped.ADD("notifications") ; []
+    privateDocs   <- TRY READ jobs/jobId/private
+                     CATCH -> skipped.ADD("private documents") ; []
+
+    // Build the write set.
+    refs <- [ jobs/jobId ]
+    FOR EACH r IN requests DO
+        refs.ADD(r.reference)
+        TRY refs.ADD(READ r.reference/private)
+        CATCH -> skipped.ADD("application children")
+    END FOR
+    refs.ADD(notifications, privateDocs)
+
+    audit <- { title, category, status, budgetMin, budgetMax,
+               createdAt, deletedAt: SERVER_TIME, deletedBy: admin.uid,
+               reason, cascaded: COUNT(refs), skipped }
+
+    FOR EACH chunk IN CHUNKS(refs, 450) DO
+        BATCH: DELETE every ref IN chunk
+    END BATCH
+
+    BATCH: WRITE deletedJobs/jobId = audit     // written last, immutable
+    BATCH: DELETE jobs/jobId
+END FUNCTION
+\end{lstlisting}
+
+The clean-ups that the rules refuse (notifications and private subcollections) are recorded in the audit entry as skipped rather than being silently dropped. That is an accommodation, not a solution: it is the point at which a production system would need a privileged service, and it is stated as such in Chapter~5.
+
+\section{External APIs/SDKs}
+
+Table~\ref{tab:apis} lists the third-party services the implementation depends on and the specific surface of each that is used.
+
+\begin{table}[htbp]
+\centering
+\caption{External APIs and SDKs}
+\label{tab:apis}
+\small
+\begin{tabular}{|L{3.1cm}|L{2.5cm}|L{2.4cm}|L{5.2cm}|}
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{API / SDK} & \textbf{Provider} & \textbf{Scope} & \textbf{Surface used} \\
+\hline
+Firebase Authentication & Google & Mobile, dashboard & Email and password sign-in, token refresh, password reset \\
+\hline
+cloud\_firestore & Google & Mobile, dashboard & Document CRUD, queries, transactions, snapshot streams \\
+\hline
+Firestore Security Rules & Google & Database & Authorisation on every operation \\
+\hline
+google\_maps\_flutter & Google & Mobile & Map rendering and pin placement \\
+\hline
+Geolocator & Community & Mobile & Foreground location, distance between points \\
+\hline
+image\_picker & Community & Mobile & Camera capture and gallery selection \\
+\hline
+url\_launcher & Community & Mobile & Opening the store link for a forced update \\
+\hline
+firebase (npm) & Google & Dashboard & Browser-side Firebase SDK \\
+\hline
+\end{tabular}
+\end{table}
+
+The security-relevant property of Table~\ref{tab:apis} is what it does not contain: there is no server-side credential of any kind in the mobile binary or the dashboard bundle. The Firebase configuration the application ships with holds project identifiers, not secrets; authority comes from the signed-in user's token and from the rules that read it.
+
+\section{Testing Details}
+
+Once the system had been developed, testing was performed to check that it worked as intended and that it met the requirements stated in Chapter~2. Testing was organised around a distinction between two kinds of claim the system makes. The first is that features work: a client can post a job, a worker can apply, a message arrives. The second is that the system resists misuse: a worker cannot rate himself, a stranger cannot read a conversation, an administrator cannot promote himself. The first kind is tested by exercising features; the second by attempting attacks.
+
+\subsection{Unit Testing}
+
+Unit tests exercise a single class with its dependencies replaced by mocks. They cover the pure logic of the system: the match score, the rank thresholds, the rating aggregation arithmetic, the serialisation boundary of every model, and the validation rules of each form. They run in a few seconds and are run before every commit.
+
+Widget tests sit alongside them and exercise a screen with a stubbed service layer, asserting on what the user would see rather than on the state of an object. These are what catch the failures that a unit test cannot: a dialog that is never dismissed, a list that renders empty when it should show an empty state, a button that stays enabled after submission.
+
+\subsection{Integration Testing}
+
+Integration tests exercise a flow across services against an emulated back end. They cover the sequences that matter: registration through to a completed profile, posting through to an accepted application, assignment through to completion and review, and the deletion path with its audit entry. These are slower and are run before a release rather than before every commit.
+
+\subsection{Security Rules Testing}
+
+Twenty-seven tests execute the rules in the Firebase emulator. Each seeds a small dataset, authenticates as a specific identity, attempts an operation, and asserts on whether it succeeded. This is the only credible way to test authorisation: a rule that looks correct can fail open because of an evaluation-order mistake, and reading it is not the same as running it.
+
+The cases group into five families. Escalation: a signed-in user attempts to set his own role to administrator, and a worker attempts to certify his own verification. Forgery: a worker rewrites his own aggregate rating and completion count. Cross-tenant access: a third party attempts to read a conversation, a private address book or a notification that is not addressed to him. Concurrency: two assignments race for one job, and two quote acceptances race for one inquiry. Lifecycle: a completed job cannot be rewritten by the party it was completed for, and a blocked account is refused job creation and messaging.
+
+None of these tests proves the absence of a twenty-eighth attack. The structural mitigation is that the rule set ends with a catch-all denial, so an unanticipated path is refused by default rather than permitted by omission.
+
+\subsection{Results}
+
+The suite reports 956 passing tests out of 959. The three failures exercise symbolic links and fail on the Windows development machine, which permits them only with Developer Mode enabled; they pass on Linux and are not defects. Static analysis reports no issues.
+
+\begin{table}[htbp]
+\centering
+\caption{Test suite results}
+\label{tab:results}
+\small
+\begin{tabular}{|L{4.4cm}|L{1.6cm}|L{1.4cm}|L{1.2cm}|L{5.0cm}|}
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{Level} & \textbf{Cases} & \textbf{Pass} & \textbf{Fail} & \textbf{Note} \\
+\hline
+Unit and widget tests & 932 & 929 & 3 & The three failures are symbolic-link tests that require Windows Developer Mode; they pass on Linux \\
+\hline
+Security rules tests & 27 & 27 & 0 & Executed against the Firestore emulator \\
+\hline
+\textbf{Total} & \textbf{959} & \textbf{956} & \textbf{3} & 99.7 per cent pass rate \\
+\hline
+\end{tabular}
+\end{table}
+
+It is worth recording that the most consequential defects in the project were found by tests rather than by the application failing in use. The clearest example is the messaging path, which originally rewrote the conversation's participant list on every message. The first message created the document and succeeded; every reply reversed the pair, which made the participant field count as modified, and the rule refused the write. The symptom was that the person who opened a conversation could send messages and the person replying could not, which presented as ``the worker cannot message'' and was initially misdiagnosed as a network fault. A regression test now asserts the create-and-update split explicitly.
+
+Three limits on this evaluation should be stated rather than left for a reader to find. The test data is seeded, so behaviour at that scale is not evidence of behaviour at a hundred thousand documents. The security tests are exhaustive over the attacks we imagined, not over all attacks; the argument that this is sufficient rests on the fail-closed default rather than on the count. And the performance figures are single-device and single-network, because there is no load generator and the back end is managed.

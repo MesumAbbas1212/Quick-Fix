@@ -1,0 +1,266 @@
+This chapter specifies what the system must do. It begins by identifying the four user classes and their characteristics, then states the technique by which requirements were elicited. It records forty-four functional requirements grouped by module, and then specifies non-functional requirements in measurable terms.
+
+\section{Use-case/Event Response Table/Storyboarding}
+
+Requirements were elicited using three complementary techniques, chosen because the system is an interactive end-user application with a strong data-integrity component.
+
+\textbf{Use-case modelling} was the primary technique. Each interaction between an actor and the system was written as a use case with a main success scenario and its extensions, which is what produced the forty-four functional requirements below. Use cases were preferred over an event-response table because the system's behaviour is driven by user intent rather than by external events, and over storyboarding because the interface is conventional rather than graphically novel.
+
+\textbf{Task observation} supplied the informal-hiring workflow. The sequence of steps a household actually follows (ask around, agree a price at the door, supervise the work, pay in cash) was recorded and then mapped onto system steps. This is why the system models a negotiated budget range rather than a fixed catalogue price, and why payment is recorded rather than processed: the observed transaction settles in cash, and a system that insisted on card payment would not be used.
+
+\textbf{Data-integrity analysis} produced the requirements that a use-case view misses. Asking ``who must not be able to do this'' for each operation generated the rules requirements, the atomicity requirements for assignment and for rating aggregation, and the audit requirement for deletion. These are recorded as business rules on the individual functional requirements rather than as a separate class, because they constrain specific behaviours rather than the system as a whole.
+
+Four user classes interact with the system. Three of them are authenticated roles distinguished by a role field on the user document; the fourth is unauthenticated.
+
+\begin{table}[htbp]
+\centering
+\caption{User classes and their characteristics}
+\label{tab:userclasses}
+\small
+\begin{tabular}{|L{2.4cm}|L{1.7cm}|L{3.4cm}|L{2.1cm}|L{3.4cm}|}
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{User class} & \textbf{Technical skill} & \textbf{Primary goal} & \textbf{Frequency of use} & \textbf{Key constraints} \\
+\hline
+Guest & Low to moderate & Understand what the platform offers and create an account & Once, or occasionally while browsing & No access to any data beyond the public category catalogue \\
+\hline
+Client & Low & Get a specific household problem solved by a competent person at an agreed price & Episodic; several times a year & May be unfamiliar with map selection and photograph attachment; needs the process to be short \\
+\hline
+Worker & Low to moderate & Find paid work near him in a trade he can perform, and build a visible record & Daily & Often on a mid-range Android device with intermittent connectivity \\
+\hline
+Administrator & High & Keep the marketplace safe and operational & Daily, from a desktop & Requires aggregate visibility across all accounts; must be able to remove content without destroying financial history \\
+\hline
+\end{tabular}
+\end{table}
+
+The characteristics in Table~\ref{tab:userclasses} drove several design decisions that are worth stating explicitly, because they are requirements in disguise. The worker's intermittent connectivity is why list screens render from a cached page and why image loading is defensive. The client's unfamiliarity with map interaction is why the location picker shows a full-screen map with a fixed centre pin rather than requiring a long-press. The administrator's desktop context is why the dashboard is a separate React application rather than a role inside the mobile app.
+
+Figure~\ref{fig:usecase} shows the actors and the use cases they initiate. The diagram is deliberately coarse: it shows what each actor can start, not every step within a use case, because the step-level detail is carried by the activity and sequence diagrams in Chapter~3.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  uc/.style={draw, ellipse, align=center, minimum height=0.8cm,
+             text width=2.7cm, inner sep=1pt},
+  a/.style={semithick}]
+
+\draw[thick] (2.50,7.95) rectangle (6.70,-2.25);
+\node[font=\footnotesize\bfseries, anchor=north] at (4.60,7.88) {QuickFix System};
+
+\node[uc] (uc1) at (4.6,7.0)  {Post a job};
+\node[uc] (uc4) at (4.6,5.8)  {Assign one worker};
+\node[uc] (uc5) at (4.6,4.6)  {Chat and share location};
+\node[uc] (uc6) at (4.6,3.4)  {Submit or read reviews};
+\node[uc] (uc2) at (4.6,2.2)  {Browse ranked jobs};
+\node[uc] (uc3) at (4.6,1.0)  {Apply or withdraw};
+\node[uc] (uc7) at (4.6,-0.4) {Moderate and verify};
+\node[uc] (uc8) at (4.6,-1.6) {Manage catalogue};
+
+\pic at (-0.9,5.2) {actor};
+\node[font=\scriptsize\bfseries] at (-0.9,6.15) {Client};
+\pic at (-0.9,1.6) {actor};
+\node[font=\scriptsize\bfseries] at (-0.9,2.55) {Worker};
+\pic at (9.6,-1.0) {actor};
+\node[font=\scriptsize\bfseries] at (9.6,-0.05) {Admin};
+
+\draw[a] (-0.6,5.35) -- (uc1.west);
+\draw[a] (-0.6,5.35) -- (uc4.west);
+\draw[a] (-0.6,5.35) -- (uc5.west);
+\draw[a] (-0.6,5.35) -- (uc6.west);
+\draw[a] (-0.6,1.75) -- (uc2.west);
+\draw[a] (-0.6,1.75) -- (uc3.west);
+\draw[a] (-0.6,1.75) -- (uc5.west);
+\draw[a] (9.3,-1.0) -- (uc7.east);
+\draw[a] (9.3,-1.0) -- (uc8.east);
+\end{tikzpicture}
+\caption{Use case diagram. The rectangle is the system boundary: everything inside it is behaviour the system provides, and the three actors sit outside it. Client and worker are the same application binary with different roles; the administrator uses a separate web dashboard.}
+\label{fig:usecase}
+\end{figure}
+
+One use case is given in full, because it is the one that carries the most design risk: assignment is the point at which a worker becomes entitled to enter a client's home, and a job with two assigned workers would be a safety failure.
+
+\begin{table}[htbp]
+\centering
+\caption{Use case UC-11: assign exactly one applicant}
+\label{tab:uc11}
+\small
+\begin{tabular}{|L{2.6cm}|L{10.9cm}|}
+\hline
+\textbf{Identifier} & UC-11 \\
+\hline
+\textbf{Primary actor} & Client (owner of the job) \\
+\hline
+\textbf{Preconditions} & The job exists, its status is \textit{open}, the actor is its owner, and at least one application is pending. \\
+\hline
+\textbf{Main success scenario} & 1. The client opens the applicant list. 2. The system shows each applicant with rating, completed-job count, rank and verification badge. 3. The client selects one applicant and confirms. 4. The system sets the job's worker and status to \textit{assigned}, marks the chosen application \textit{accepted} and every other pending application \textit{declined}, all in one atomic commit. 5. The system notifies the accepted worker and the declined applicants. \\
+\hline
+\textbf{Extensions} & 3a. The client cancels: nothing is written. 4a. Two selections race: exactly one commit succeeds and the other fails with a message stating that the job is no longer open. 4b. The chosen application is no longer pending: the commit is refused and the list refreshes. \\
+\hline
+\textbf{Postconditions} & Exactly one application is \textit{accepted}, the job is \textit{assigned} to that worker, and no other application for the job remains pending. \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Functional Requirements}
+
+The requirements are grouped by the module that owns them. Each is written in the natural-language style, and the identifier is the one used throughout the rest of this report.
+
+\subsection{Accounts}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-01] The system shall allow a person to register with an email address and a password, choosing exactly one role, client or worker.
+  \item[FR-02] The system shall authenticate a registered user by email and password and maintain the session until sign-out.
+  \item[FR-03] The system shall allow a user who has forgotten his password to reset it by email.
+  \item[FR-04] The system shall require a new user to complete a profile appropriate to his role before he can post or apply.
+  \item[FR-05] The system shall provide a visibility toggle on every password field.
+  \item[FR-06] The system shall allow a user to edit his profile, photograph, professions, working hours, days off, budget range and service radius.
+  \item[FR-07] The system shall allow a user to delete his own account after re-authenticating.
+  \item[FR-08] The system shall deny job creation and messaging to a blocked account.
+\end{enumerate}
+
+\subsection{Job Posting}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-09] The system shall allow a client to post a job with a category, description, budget range, preferred date and time, address and map location.
+  \item[FR-10] The system shall allow up to several photographs to be attached to a job.
+  \item[FR-11] The system shall allow any attached photograph to be removed before the job is posted, keeping the remaining photographs in their original order.
+  \item[FR-12] The system shall show the client his own posted jobs with live status.
+  \item[FR-13] The system shall allow the owner to cancel a job while its status is \textit{open}, recording a reason.
+  \item[FR-14] The system shall allow the owner to change the preferred date of an open job.
+  \item[FR-15] The system shall allow a job to be posted with the client's identity hidden until assignment.
+\end{enumerate}
+
+\subsection{Discovery}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-16] The system shall show a worker only those jobs in his declared professions.
+  \item[FR-17] The system shall allow a worker to switch between the profession-filtered view and an all-jobs view.
+  \item[FR-18] The system shall order the job board by a weighted match score over distance, category, budget compatibility and rating.
+  \item[FR-19] The system shall show the full job detail, including map and photographs.
+  \item[FR-20] The system shall allow a job photograph to be opened full screen and zoomed.
+\end{enumerate}
+
+\subsection{Hiring}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-21] The system shall allow a worker to apply to an open job with an accompanying message.
+  \item[FR-22] The system shall allow a worker to withdraw a pending application.
+  \item[FR-23] The system shall show the client each applicant with the worker's rating, completed-job count, rank and verification status.
+  \item[FR-24] The system shall allow the owner to assign exactly one applicant, atomically.
+  \item[FR-25] The system shall automatically decline the remaining pending applications when one is accepted.
+\end{enumerate}
+
+\subsection{Execution}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-26] The system shall allow the assigned worker to advance a job from \textit{assigned} to \textit{in progress} and from \textit{in progress} to \textit{completed}.
+  \item[FR-27] The system shall allow the assigned worker to share live location during an active job.
+  \item[FR-28] The system shall allow the two parties to exchange messages within the job conversation.
+  \item[FR-29] The system shall show an unread message count per conversation.
+  \item[FR-30] The system shall allow either party to request a reschedule and the other to approve it.
+\end{enumerate}
+
+\subsection{Reputation}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-31] The system shall allow the client to submit one review, with a rating and free text, after a job is completed.
+  \item[FR-32] The system shall recompute the worker's aggregate rating and review count transactionally from the review documents.
+\end{enumerate}
+
+\subsection{Payments}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-33] The system shall record a payment against a completed job, capturing an amount, a method and a status.
+  \item[FR-34] The system shall show a worker a summary of his earnings.
+  \item[FR-35] The system shall allow a worker to request a payout of his available earnings.
+\end{enumerate}
+
+\subsection{Trust}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-36] The system shall allow a worker to submit identity verification documents.
+  \item[FR-37] The system shall allow an administrator to review a verification submission and record a decision.
+  \item[FR-38] The system shall derive a worker's rank from the jobs he has completed within a trailing twelve-month window.
+\end{enumerate}
+
+\subsection{Administration}
+
+\begin{enumerate}[leftmargin=2.6em,itemsep=1pt]
+  \item[FR-39] The system shall show live aggregate counts on the administrative dashboard, obtained by server-side aggregation rather than by counting in the client.
+  \item[FR-40] The system shall allow an administrator to search for, inspect and block an account.
+  \item[FR-41] The system shall allow an administrator to triage a report and resolve a dispute, with the two records linked.
+  \item[FR-42] The system shall allow an administrator to delete a job, cascading to dependent records and writing an immutable audit entry.
+  \item[FR-43] The system shall allow an administrator to curate the service category catalogue.
+  \item[FR-44] The system shall allow an administrator to publish a force-update configuration that blocks builds below a stated number.
+\end{enumerate}
+
+\section{Non-Functional Requirements}
+
+Non-functional requirements are stated so that each is measurable and each names the method by which it will be verified, following the quality model of ISO/IEC 25010 \cite{iso25010}.
+
+\subsection{Reliability}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-REL-1] A failure to load a worker's reviews shall not prevent the profile screen from rendering; the review section shall show an empty state rather than an error. \textit{Verified by} fault injection on the review query.
+  \item[NFR-REL-2] No operation shall leave a partial write. Assignment, rating aggregation, application withdrawal and job deletion shall each commit atomically. \textit{Verified by} transaction tests and emulator rule tests.
+  \item[NFR-REL-3] The application shall recover from a lost network connection without data loss, and a failed send shall be reported specifically rather than as a generic error. \textit{Verified by} toggling airplane mode mid-session.
+\end{enumerate}
+
+\subsection{Usability}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-USA-1] A new client shall be able to post a first job within three minutes of first launch without consulting documentation. \textit{Verified by} moderated task completion with five participants.
+  \item[NFR-USA-2] Every password field shall offer a visibility toggle, so that a mistyped password can be inspected before submission. \textit{Verified by} widget tests on the login, sign-up and confirmation fields.
+  \item[NFR-USA-3] Every destructive action shall require an explicit confirmation that states its consequence. \textit{Verified by} code inspection and widget tests on the delete dialogs.
+  \item[NFR-USA-4] Every failure message shall name the operation and, where the cause is known, the cause; a single generic message shall not be used for unrelated failures. \textit{Verified by} review of every catch block and by message-mapping tests.
+\end{enumerate}
+
+\subsection{Performance}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-PER-1] A chat message shall appear on the recipient's device within two seconds of being sent, on a 4G connection, without any user action. \textit{Verified by} a two-device timing test over ten trials.
+  \item[NFR-PER-2] The job board shall render its first result within three seconds of opening on a mid-range Android device. \textit{Verified by} cold-start timing on the test device.
+  \item[NFR-PER-3] A list query shall return at most fifty documents per page, so that a single read cannot exhaust the device's memory. \textit{Verified by} inspection of every list query.
+\end{enumerate}
+
+\subsection{Security}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-SEC-1] Every read and write shall be authorised by a rule evaluated by the database; no authorisation decision shall depend on client-side code. \textit{Verified by} rule coverage review and emulator tests.
+  \item[NFR-SEC-2] A user shall not be able to grant himself a role, alter his own rating or verification status, or modify another user's documents. \textit{Verified by} twenty-seven emulator tests, including four escalation attempts.
+  \item[NFR-SEC-3] Credentials for third-party services shall not be present in the mobile binary. \textit{Verified by} inspection of the built package.
+  \item[NFR-SEC-4] Destructive account operations shall require authentication within the preceding five minutes. \textit{Verified by} rule inspection and an emulator test on the deletion path.
+  \item[NFR-SEC-5] Any path not explicitly permitted shall be denied. \textit{Verified by} the presence of the terminal catch-all deny rule and by an emulator test.
+\end{enumerate}
+
+\subsection{Scalability}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-SCA-1] The data model shall support at least one hundred thousand job documents without a schema change. \textit{Verified by} index review and query plan inspection.
+  \item[NFR-SCA-2] The administrative dashboard shall be a static bundle, so that it can be served from any host and scaled by adding instances. \textit{Verified by} inspection of the build output.
+\end{enumerate}
+
+\subsection{Maintainability}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-MAI-1] A new screen shall be addable without modifying the service layer, and a new collection without modifying any screen. \textit{Verified by} layer inspection.
+  \item[NFR-MAI-2] Every data model shall have a serialisation boundary, so that a wire-format change is confined to one file. \textit{Verified by} inspection of the thirty-three model files.
+  \item[NFR-MAI-3] The test suite shall run to completion in under twenty minutes so that it can be run before every commit. \textit{Verified by} timed execution.
+\end{enumerate}
+
+\subsection{Portability}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-POR-1] The mobile client shall run on Android 7.0 (API 24) and above, the minimum that the Flutter toolchain supports. \textit{Verified by} manifest inspection and installation on the minimum-SDK emulator.
+  \item[NFR-POR-2] The administrative dashboard shall run in any current Chromium or Firefox browser without a plugin. \textit{Verified by} opening the build in both browsers.
+\end{enumerate}
+
+\subsection{Privacy}
+
+\begin{enumerate}[leftmargin=2.8em,itemsep=1pt]
+  \item[NFR-PRI-1] A user shall be able to read, and request deletion of, every record the system holds about him. \textit{Verified by} the account-deletion flow and an audit of retained records.
+  \item[NFR-PRI-2] An administrator shall not be able to read a user's private address, exact location or verification images. \textit{Verified by} rule inspection and an emulator test.
+  \item[NFR-PRI-3] A deleted account's history shall be anonymised rather than destroyed where a counterparty's financial record depends on it. \textit{Verified by} an emulator test on completed-history erasure.
+\end{enumerate}
+
+Two of these were not obvious at the outset. NFR-USA-4 exists because the first build of the chat feature reported every failure as ``check your connection'', which concealed a permission error for three separate debugging sessions; the requirement that a message name its cause is a direct consequence of that experience. NFR-PRI-2 exists because the natural implementation of an administrative account viewer would have exposed the exact home address of every user, and the rules were written to prevent it.

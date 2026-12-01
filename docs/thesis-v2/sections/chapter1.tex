@@ -1,0 +1,227 @@
+\label{sec:introduction}
+
+Home services in Pakistan are overwhelmingly arranged informally. A household that needs a leaking pipe repaired, a ceiling fan rewired, or a room painted does not consult a directory; it asks a neighbour, a guard, or a relative for the number of somebody they have used before. The transaction that follows is verbal. The price is negotiated at the door, the scope of work is understood rather than written down, and the only record that the work happened is the memory of the two people involved.
+
+This arrangement is a rational response to the absence of a trustworthy alternative. Where a formal marketplace exists, the household has no way to distinguish a competent worker from an incompetent one before hiring, and the worker has no way to distinguish a fair client from one who will dispute the price after the work is finished. Both sides therefore fall back on the one signal that is reliable: a personal recommendation from somebody they trust. The cost of that fallback is that the market stays small. A good electrician can only reach as many households as his satisfied customers can personally reach, and a household can only hire workers inside its own referral network.
+
+The same informality makes the market invisible to the tools that other economies use to build trust. There is no employment history to check, no licence register to consult, no review corpus to read. A worker's reputation exists entirely in the heads of previous customers. When that worker moves to another neighbourhood, the reputation does not move with him. When a customer moves, the knowledge of which worker to call does not move either.
+
+QuickFix was built to make that reputation portable and legible. The mechanism is plain: convert the verbal transaction into a structured record. A job is posted with a category, a description, photographs, a budget range, a preferred date and a location. Workers whose declared professions match the category see it and apply with a message. The client compares applicants using distance, budget compatibility and rating, and assigns exactly one. The job then moves through a tracked lifecycle of assigned, in progress and completed, and the client leaves a review that updates the worker's aggregate rating and, over time, his rank. Every step leaves a document in the database, and every document is governed by a rule that states who may read and write it.
+
+The second problem is that the market has no memory, and therefore no mechanism for accountability. Because nothing is recorded, a worker who behaves badly can reappear under a different name the following week, and a client who refuses to pay leaves no trace for the next worker to see. The informal system cannot remove a bad actor, because it has no record that the actor existed. A marketplace that keeps records can do something the informal system cannot: it can let an operator see the whole picture and act on it. QuickFix therefore treats administration as part of the product rather than as an afterthought. Reports, disputes, verification review and content moderation are screens in their own right, not an internal tool bolted on afterwards.
+
+The system is implemented as a Flutter mobile application, a React administrative dashboard, and a Firebase back end. The choice of a Backend-as-a-Service rather than a conventional application server was deliberate and is discussed in Chapter~3, but its consequence should be stated here because it shapes every later claim in this report: there is no server of our own holding the business logic. Authorisation is expressed as declarative rules evaluated by the database itself, and the mobile client is treated as untrusted. This is a stronger security posture than a typical student project achieves, and it is also the reason the rules receive a section of their own in the testing discussion.
+
+Stated as a vision, the work reads as follows. \textbf{For} households and skilled service workers in Pakistani cities \textbf{who} currently depend on personal referrals because no trustworthy marketplace exists, \textbf{the} QuickFix platform \textbf{is} a mobile and web marketplace for on-demand home services, \textbf{that} converts an informal verbal hiring arrangement into a structured, auditable record (posted job, formal application, atomic assignment, tracked execution, verified review) and that gives an operator the records needed to keep the marketplace safe, \textbf{unlike} classified advertisements, social-media groups and personal referral networks, which leave no durable record of work performed and no mechanism for a reputation to travel beyond the people who already know the worker. \textbf{Our product} gives both sides of the transaction something they have never had: for the household, evidence about a stranger before hiring; for the worker, a portable asset built from completed work rather than from who he happens to know.
+
+The significance of the work is therefore twofold. Practically, it demonstrates that a trustworthy services marketplace can be built on infrastructure that costs nothing to operate at small scale, which matters for a market where the participants cannot absorb subscription fees. Technically, it demonstrates that the authorisation layer of such a marketplace can be pushed out of the client entirely and expressed as declarative rules evaluated by the database, so that a modified application binary cannot read another user's messages or grant itself a role. That property is usually asserted in student projects and rarely tested.
+
+\section{Existing Solutions}
+
+The category of on-demand home services was commercialised in the United States and Europe before it appeared in South Asia, and the design of those platforms has shaped what users expect.
+
+TaskRabbit, founded in 2008, introduced the model of posting a task and selecting from a pool of vetted ``Taskers'' who bid or accept at an hourly rate. Its distinguishing feature is a background check performed by the platform before a Tasker may accept work. Urban Company, operating across India and the Gulf, took a different route: rather than a marketplace of independent workers, it employs or franchises service professionals, standardises the service (a fixed menu of priced services), supplies the tools and uniforms, and takes responsibility for quality. Its rating system is tightly coupled to a service catalogue rather than to free-form jobs. Thumbtack matches a request against professionals who then pay the platform for the lead, a model that shifts the cost to the supply side. Handy, now part of Angi, specialised in cleaning and handyman work with employed rather than marketplace professionals.
+
+These platforms invite three observations. First, all of them invest heavily in identity verification, because the transaction requires admitting a stranger into a private home; verification is a precondition for listing at all. The second is that all of them standardise the unit of work, either as a fixed service with a fixed price or as a task with an hourly rate, because standardisation is what makes comparison between workers possible. The third is that all of them publish the consumer-facing side of the marketplace and none of them describes the operator's side: who removes an abusive listing, who adjudicates a dispute, and what record is left when they do.
+
+At the other end of the spectrum sit the informal digital channels that Pakistani households actually use: classified advertisement sites and social-media buy-and-sell groups. These have near-zero onboarding cost and enormous reach, but they model a listing, not a transaction. There is no application step, no assignment, no completion event, and therefore no point at which a review could be attached to a verified piece of work. A worker can be reported and reappear the same day under a different listing.
+
+QuickFix occupies the space between these two poles. It adopts the structured transaction of the commercial platforms (job, application, assignment, completion, review) but without the operational apparatus of employment, standardised service menus, or paid background checks. Verification is submitted by the worker and reviewed by an administrator rather than performed by a screening agency, which is the only economically viable option at this scale.
+
+The economics literature on online feedback is directly relevant, because QuickFix's central claim is that it makes trust portable. Resnick and Zeckhauser analysed eBay's feedback system and established the empirical result that reputation mechanisms do change behaviour: sellers with better feedback obtain higher prices and more transactions \cite{resnick2002}. Their work also identified the mechanism's weaknesses: reciprocity, retaliation, and the difficulty of distinguishing a genuinely good record from a strategically constructed one. Dellarocas formalised the problem as one of word-of-mouth at scale, and set out the conditions under which feedback mechanisms either aggregate information usefully or collapse into noise \cite{dellarocas2003}. J{\o}sang, Ismail and Boyd surveyed trust and reputation systems across domains and produced a taxonomy that distinguishes between systems that model trust as a score derived from evidence and those that model it as a belief updated over time \cite{josang2007}.
+
+Two design lessons were taken from this literature. First, a reputation score is only as trustworthy as the constraint on who may write to it. A rating that the rated party can edit is not a signal at all, which is why QuickFix recomputes the aggregate from review documents inside a transaction and denies the worker write access to the aggregate fields. Second, the number of completed transactions matters as much as the average rating, because a single five-star review carries almost no information. This is why the rank ladder in QuickFix is driven by completed-job counts over a trailing twelve-month window rather than by rating alone: a worker with a 5.0 average from two jobs should not outrank a worker with a 4.6 average from four hundred.
+
+The security literature supplies the complementary principle. Saltzer and Schroeder's classic enumeration of protection mechanisms includes least privilege, complete mediation and fail-safe defaults \cite{saltzer1975}, and Sandhu's role-based access control formalises authorisation in terms of roles rather than identities \cite{sandhu1996}. Both are visible in QuickFix's rule set: every operation is mediated by a rule rather than by client-side checks; the default for any unmatched path is denial; and authority derives from a role field read from the database rather than from anything the client asserts.
+
+The problem of ranking jobs for a worker, or workers for a job, is an instance of multicriteria ranking. The information-retrieval literature offers two families of solution: lexical scoring functions such as TF-IDF and BM25, which combine term frequency with inverse document frequency and a document-length normalisation \cite{salton1988,robertson2009}; and learning-to-rank approaches that fit weights from observed preference data.
+
+QuickFix uses a transparent weighted linear score rather than a learned ranker, for a specific reason. A learned ranker requires interaction data that a new marketplace does not have, and its behaviour cannot be explained to a worker who asks why a particular job was not shown to him. A weighted sum over four interpretable components (distance, category match, budget compatibility and rating) can be explained in one sentence and audited by reading the code. The weights (0.4, 0.3, 0.2 and 0.1 respectively) reflect a deliberate judgement that proximity dominates in a market where travel cost is borne by the worker, that category match is a hard constraint expressed softly, and that rating should break ties rather than drive ranking. This design decision has a cost: the system cannot discover that a worker is unusually good at a category he has not declared. It is revisited in Chapter~5 as future work.
+
+A chat-and-tracking application also has a real-time requirement that is not optional. If a worker shares his location and the client must refresh to see it, the feature has failed. The conventional solution is a server holding persistent connections, with the application server fanning out updates. This requires an always-on process, a database, and the operational work of keeping both alive. The Backend-as-a-Service alternative, of which Firebase is the best-known instance \cite{firebase}, replaces that server with managed primitives: authentication as a service, a document database with built-in change propagation, and a declarative rule language evaluated by the database itself.
+
+Firestore's security rules are the component most relevant to this project \cite{firestorerules}. They are evaluated inside the database on every read and write rather than as middleware, and they cannot be bypassed by a modified client because the client never holds credentials that would allow it. A rule can read other documents, which makes it possible to express authorisation in terms of application state: ``may this user assign this job'' becomes ``does this user own this job, and is its status open''. The cost is that rules are evaluated per operation with a limited query budget, they cannot perform arbitrary computation, and they cannot coordinate writes across collections that are not part of the same batch.
+
+Table~\ref{tab:system_comparison} compares the systems discussed above against the proposed one across the dimensions that matter for this project.
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of Existing Solutions}
+\label{tab:system_comparison}
+\small
+\begin{tabular}{|L{2.4cm}|L{3.6cm}|L{3.4cm}|L{3.8cm}|}
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{System} & \textbf{System Overview} & \textbf{System Limitations} & \textbf{How QuickFix differs} \\
+\hline
+TaskRabbit & Task posting with a pool of vetted workers; platform-performed background checks; large supply base & Assumes a formal address and payment infrastructure; not available in Pakistan & Verification is submitted and admin-reviewed rather than agency-performed; no payment infrastructure assumed \\
+\hline
+Urban Company & Standardised service catalogue; employed professionals; strong quality control & High operational overhead; a fixed service menu limits scope & Free-form job posting with negotiated budget; no employment relationship; moderation built in \\
+\hline
+Thumbtack & Lead-generation model monetises demand; broad category coverage & Worker pays per lead, which biases toward high-volume workers; no execution tracking & No lead fees; execution is tracked through a defined lifecycle \\
+\hline
+Classified sites and social-media groups & Zero onboarding cost; very high reach; familiar to users & No transaction record, so reputation cannot accumulate; no verification; workers reappear after removal & Models the whole transaction, so every review attaches to a verified completion \\
+\hline
+General freelance platforms & Mature dispute resolution; escrow payments & Built for remote work; no physical location, travel radius or on-site scheduling & Location, service radius and preferred date are core fields; matching is distance-weighted \\
+\hline
+\end{tabular}
+\end{table}
+
+The commercial platforms and the literature together leave a specific gap. Commercial marketplaces have solved trust for high-infrastructure markets, and their solutions depend on apparatus (background-check agencies, standardised service catalogues, escrow) that does not exist in the target environment. The academic literature on reputation establishes what makes a feedback mechanism work but assumes a platform on which to implement it. Neither addresses the operator's problem: once a marketplace exists, somebody has to remove abusive listings, adjudicate disputes and decide whether a verification document is genuine, and none of the platforms examined documents how that is done. What is missing is a demonstration that both halves can be built from primitives that are actually available: a document database with declarative rules, a mobile client, and an administrative interface that is subject to the same rules as the client.
+
+\section{Problem Statement}
+
+Households in Pakistan that need a skilled tradesperson presently have no reliable way to establish, before hiring, whether the person they are about to admit into their home is competent and honest. The information that would answer that question (which jobs the worker has completed, for whom, and how those clients rated the result) does not exist in any accessible form. It exists only as gossip.
+
+Workers face the mirror-image problem. A skilled electrician with ten years of satisfied customers has no way to prove it to a household that has never heard of him. His reputation is real but unverifiable, and it is bounded by the reach of his previous customers' social circles. He therefore competes for work on price alone, which pushes the whole market toward the cheapest available labour rather than the most competent.
+
+The absence of a structured record also removes every mechanism for accountability after the work is done. If a repair fails a week later, the household has no record of what was agreed, no photograph of the condition before the work, and no channel through which to raise the complaint that the worker is obliged to see. The dispute is settled by whoever is more persistent, or it is not settled at all.
+
+Existing digital alternatives do not solve this. Classified advertisement sites and social media groups list workers but do not track jobs, so no history accumulates. They also do not verify identity, so a worker who behaves badly can reappear under a new listing. General freelance platforms are built for remote work and do not model physical location, on-site presence, or the scheduling constraints of a job that must be done at a specific address on a specific day.
+
+QuickFix addresses these problems by modelling the entire hiring transaction as data. A job document records what was requested, with photographs and a budget, at a known location. An application document records who offered to do it. An assignment is performed atomically, so two workers can never be hired for the same job. Status transitions record execution. A review document, written after completion, updates an aggregate rating that is recomputed rather than trusted from the client. Security rules make each of these documents readable only by the parties entitled to see it, and a moderation record makes it possible to remove content without destroying the financial and reputational history that depends on it.
+
+\section{Scope}
+
+The scope of the delivered system is the complete hiring lifecycle for home services within a single metropolitan area, from account creation to review, together with the administrative tooling required to operate it. The mobile application serves two distinct roles from one codebase: a client, who posts jobs and hires, and a worker, who discovers jobs and applies. A separate React dashboard serves administrators, who moderate content, resolve reports and disputes, verify worker identity documents, curate the service catalogue, and remove records that should not exist.
+
+Within that scope, the system supports account registration and authentication by email and password; role selection at sign-up; editable profiles with photographs, professions, working hours and service radius; job posting with category, description, up to several photographs, budget range, preferred date and a map-selected location; profession-filtered job discovery for workers, ranked by a weighted score over distance, category, budget compatibility and rating; formal application with a message and the ability to withdraw; client-side comparison of applicants and atomic assignment of exactly one; a tracked lifecycle from assigned through in-progress to completed, with cancellation permitted only while the job is still open; in-job chat with unread counts; live location sharing during execution; review submission with an aggregate rating recomputed transactionally; worker rank derived from completed-job counts; verification submission with administrative review; earnings and payout records; reporting and dispute handling; and an administrative deletion path that cascades to dependent records and writes an immutable audit entry.
+
+Explicitly outside the scope are real-time payment processing, which is recorded rather than executed; push notifications, which are modelled in the database but not delivered to the device; automated identity-document verification, which is reviewed by an administrator rather than by an OCR pipeline; and multi-city operation, since the catalogue, the matching radius and the seed data are all configured for a single region.
+
+The objectives of the project are fivefold.
+
+\begin{description}[noitemsep,leftmargin=1.6em]
+  \item[PO1] Replace the verbal hiring arrangement with a structured, auditable record covering posting, application, assignment, execution and review, so that both parties can establish what was agreed after the fact.
+  \item[PO2] Make a worker's accumulated reputation portable and tamper-resistant, by deriving rating and rank from completed jobs under server-enforced rules rather than from self-declared profile fields.
+  \item[PO3] Give the operator the means to keep the marketplace safe, by making reports, disputes, verification review and content removal administrative functions in their own right rather than manual edits to the database.
+  \item[PO4] Enforce every access decision at the data layer rather than in the client, so that a modified application binary cannot read another user's messages, assign itself a job, or forge a rating.
+  \item[PO5] Deliver the system on infrastructure that a small operator can run at negligible cost, using managed services rather than self-hosted servers, without sacrificing the realtime behaviour that makes a chat-and-tracking application usable.
+\end{description}
+
+The following constraints shaped the design and should be read as declared boundaries rather than oversights. Each is revisited in Chapter~4, where its consequence is stated plainly.
+
+\begin{description}[noitemsep,leftmargin=1.6em]
+  \item[L1] \textbf{No object storage.} Photographs are written to the device's application documents directory and only the file path is stored in the database. Firebase Cloud Storage requires a paid billing plan, which was not available. The consequence is that a photograph attached by a client is not visible to the worker on a different device, and an administrator cannot inspect verification documents. This is the single most significant functional limitation in the delivered system.
+  \item[L2] \textbf{No push notifications.} Notifications are written to a notifications collection and displayed inside the application, but Firebase Cloud Messaging is not integrated, so nothing reaches the device when the application is closed.
+  \item[L3] \textbf{Recorded, not processed, payments.} Payment and payout documents capture an amount, a method and a status. No payment gateway is integrated, so money moves outside the system and the records are bookkeeping rather than settlement.
+  \item[L4] \textbf{Verification cannot be completed end to end.} A worker can submit identity documents and an administrator can record a decision, but because those documents are stored on the device (L1) the administrator cannot actually open them. The verification workflow is therefore structurally complete and practically unusable until object storage is added.
+  \item[L5] \textbf{English-only interface.} All interface strings are English. No localisation was attempted, which is a real barrier for a worker who reads only Urdu.
+  \item[L6] \textbf{Single-region configuration.} Categories, the matching radius and seed data are configured for one region. The schema does not prevent multi-city operation, but no city selector exists.
+  \item[L7] \textbf{No pagination.} List queries are capped at fifty documents. This is adequate for the seeded dataset but would need to be replaced with cursor pagination before real deployment.
+\end{description}
+
+The deliverables produced within that scope are the following.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item A Flutter mobile application (Android, release build) implementing the client and worker experiences, comprising 72 screen files, 38 service classes and 33 data models across approximately 26{,}000 lines of Dart.
+  \item A React and TypeScript administrative dashboard with fourteen pages covering accounts, workers, jobs, reports and categories.
+  \item A Firebase project containing the Firestore schema, 484 lines of declarative security rules, 28 composite indexes, and a seeded dataset of demonstration accounts and content.
+  \item An automated test suite, including tests that execute the security rules against the Firestore emulator rather than inspecting them by eye.
+  \item This report, together with the evaluation dossier and defence pack maintained in the project repository.
+\end{itemize}
+
+\section{Modules}
+
+The system decomposes into seven modules. Six run in the mobile client and one is the administrative web application.
+
+\subsection{Module 1: Account and Identity}
+
+Owns registration, authentication, the user profile document, role assignment, profile editing, notification preferences and account deletion. Its defining characteristic is that it never decides authorisation; it presents identity to the data layer, which decides.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item Registration with role selection restricted to client or worker.
+  \item Sign-in, sign-out, password reset, and re-authentication before destructive operations.
+  \item Profile editing: photograph, display name, contact number, biography, professions, working hours, days off, budget range and service radius.
+  \item Account deletion implemented as a state machine rather than a single delete, so that a partially cleaned account cannot be recreated by a stale session.
+\end{enumerate}
+
+\subsection{Module 2: Job Posting and Lifecycle}
+
+Owns the job document from creation to archival: composing a job, attaching and removing photographs, validating the form, cancelling an open job, rescheduling, and advancing status.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item Composer with category, title, description, budget range, preferred date and time, address, map location and photographs.
+  \item Client-side validation that names the failing field, backed by a rule that re-validates the shape of the document.
+  \item Cancellation available only from the \textit{open} state, with a recorded reason.
+  \item Live status shown on the client's own job list, driven by a snapshot subscription rather than a refresh.
+\end{enumerate}
+
+\subsection{Module 3: Discovery and Matching}
+
+Owns what a worker sees and in what order.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item Profession-filtered board, with an explicit all-jobs toggle for workers who want to see beyond their declared trades.
+  \item Weighted match score over distance, category, budget compatibility and rating.
+  \item Job detail with photographs, map, budget, timing and the client's anonymised or named identity.
+  \item Full-screen photograph viewer with pinch and double-tap zoom.
+\end{enumerate}
+
+\subsection{Module 4: Application and Hiring}
+
+Owns the transition from a posted job to an assigned one.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item Application with an accompanying message; withdrawal while pending.
+  \item Applicant list with each worker's rating, completed-job count, rank and verification badge.
+  \item Atomic assignment of exactly one applicant, with automatic decline of the rest.
+  \item Guard against a worker applying to his own job, and against a second assignment on an already-assigned job.
+\end{enumerate}
+
+\subsection{Module 5: Execution, Messaging and Tracking}
+
+Owns what happens between assignment and completion.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item Status progression from \textit{assigned} to \textit{in progress} to \textit{completed}, restricted to the assigned worker.
+  \item Conversation per job pair, identified deterministically, with real-time delivery and unread counts.
+  \item Live location sharing during an active job, written to a private subcollection readable only by the two parties.
+  \item Reschedule request and approval.
+\end{enumerate}
+
+\subsection{Module 6: Reputation}
+
+Owns the review corpus and everything derived from it.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item Review submission restricted to the client, once per completed job, with a rating and free text.
+  \item Transactional recomputation of the worker's aggregate rating and review count.
+  \item Rank derivation from completed jobs within a trailing twelve-month window.
+  \item Work history on the public profile, assembled from the jobs the worker has completed.
+\end{enumerate}
+
+\subsection{Module 7: Administration}
+
+A separate React application, deployed independently of the mobile client.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item Live aggregate dashboard using server-side count aggregation rather than client-side counting.
+  \item Account and worker inspection, blocking, and role visibility.
+  \item Report triage and dispute resolution, with the two records linked bidirectionally.
+  \item Job moderation including cancellation and deletion with cascade and audit.
+  \item Catalogue management for service categories, and publication of the force-update configuration.
+\end{enumerate}
+
+\section{Work Division}
+
+The project was carried out jointly. Both students contributed to requirements, design and documentation, and both reviewed and tested every module; the table records the area each of them led.
+
+\begin{table}[htbp]
+\centering
+\caption{Division of work}
+\label{tab:workdivision}
+\small
+\begin{tabular}{|L{3.0cm}|L{4.2cm}|L{6.4cm}|}
+\hline
+\rowcolor[HTML]{D9D9D9}
+\textbf{Member} & \textbf{Area led} & \textbf{Responsibility} \\
+\hline
+Mesum Abbas & Mobile client and data layer & Client and worker shells, discovery and matching, job lifecycle and hiring, the Firestore schema and the security rules \\
+\hline
+Ubaid Hassan & Dashboard and verification & React administrative dashboard, messaging and location tracking, reputation and rank, the automated test suite and release builds \\
+\hline
+Both & Requirements, design, documentation & Elicitation, use cases, design models, the data dictionary, this report and the defence material \\
+\hline
+\end{tabular}
+\end{table}
