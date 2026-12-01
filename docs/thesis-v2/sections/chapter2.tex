@@ -77,6 +77,44 @@ Figure~\ref{fig:usecase} shows the actors and the use cases they initiate. The d
 \label{fig:usecase}
 \end{figure}
 
+\subsection{Storyboard}
+
+A storyboard is the complement of the use case diagram: where the diagram shows which actor can start which behaviour, the storyboard shows the order in which a person meets those behaviours, and what they see at each step. Figure~\ref{fig:storyboard} follows a client from first launch to leaving a review, which is the path the system is designed around.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  ph/.style={draw, rounded corners=5pt, minimum width=2.0cm, minimum height=2.9cm,
+             align=center, text width=1.66cm, fill=white, inner sep=3pt},
+  ar/.style={-{Latex[length=1.5mm]}, semithick},
+  st/.style={font=\scriptsize\bfseries}]
+
+\node[ph] (p0) at (0,0)      {\textbf{Sign in}\\[2pt]role cards,\\email, password};
+\node[ph] (p1) at (2.30,0)   {\textbf{Post a job}\\[2pt]photos, budget,\\map pin};
+\node[ph] (p2) at (4.60,0)   {\textbf{Applicants}\\[2pt]rating, rank,\\verification};
+\node[ph] (p3) at (6.90,0)   {\textbf{Assign one}\\[2pt]atomic; the rest\\are declined};
+\node[ph] (p4) at (9.20,0)   {\textbf{Chat and track}\\[2pt]status and\\live location};
+\node[ph] (p5) at (11.50,0)  {\textbf{Review}\\[2pt]rating updates\\the aggregate};
+
+\node[st, anchor=south] at (0,1.55)     {Step 1};
+\node[st, anchor=south] at (2.30,1.55)  {Step 2};
+\node[st, anchor=south] at (4.60,1.55)  {Step 3};
+\node[st, anchor=south] at (6.90,1.55)  {Step 4};
+\node[st, anchor=south] at (9.20,1.55)  {Step 5};
+\node[st, anchor=south] at (11.50,1.55) {Step 6};
+
+\draw[ar] (p0.east) -- (p1.west);
+\draw[ar] (p1.east) -- (p2.west);
+\draw[ar] (p2.east) -- (p3.west);
+\draw[ar] (p3.east) -- (p4.west);
+\draw[ar] (p4.east) -- (p5.west);
+\end{tikzpicture}
+\caption{Storyboard of the client's path from first launch to review. Each frame is a screen; the arrows are navigation, not data flow.}
+\label{fig:storyboard}
+\end{figure}
+
+The storyboard settled two design questions that the use cases did not. It made the length of the path visible --- six screens from a cold start to a completed review --- which is why the composer is a single screen rather than a wizard. And it showed that the applicant list is the only screen where the client has to compare several records at once, which is why it is the only list in the client's flow that carries ranking and verification badges rather than just a name.
+
 One use case is given in full, because it is the one that carries the most design risk: assignment is the point at which a worker becomes entitled to enter a client's home, and a job with two assigned workers would be a safety failure.
 
 \begin{table}[htbp]

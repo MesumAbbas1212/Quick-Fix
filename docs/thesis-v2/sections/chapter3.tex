@@ -2,6 +2,27 @@ This chapter describes how the requirements were turned into a structure: the ar
 
 \section{Architectural Design}
 
+The first representation of the system was a box and line diagram, drawn before any decision about architecture style had been taken. It shows only the major subsystems and the fact that they are connected: two clients, one managed back end, and nothing else. Figure~\ref{fig:boxline} is that sketch.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  bx/.style={draw, minimum width=3.2cm, minimum height=1.15cm, align=center,
+             fill=white, inner sep=4pt}]
+
+\node[bx] (mobile) at (0,0)   {\textbf{Mobile application}\\client and worker roles};
+\node[bx] (admin)  at (7.0,0) {\textbf{Administrative}\\\textbf{dashboard}};
+\node[bx] (fb)     at (3.5,-2.7) {\textbf{Firebase back end}\\authentication, database, rules};
+
+\draw (mobile) -- (fb);
+\draw (admin)  -- (fb);
+\end{tikzpicture}
+\caption{Box and line diagram. Three subsystems and two connections; at this stage nothing is said about layers, protocols or which side holds authority.}
+\label{fig:boxline}
+\end{figure}
+
+The value of the sketch is what it leaves out. It has no arrows, because at that stage the direction of each interaction had not been settled; it has no layer boundaries, because the question of where authorisation would live was still open; and it has no third party, because the decision to avoid an application server of our own had not yet been taken. What it does establish is the shape the rest of the design had to fit: two kinds of client, one shared store.
+
 The system uses a two-tier architecture: a presentation tier that also carries the application logic, and a managed data tier in which every access decision is evaluated. There is no application server written by the project team. Figure~\ref{fig:architecture} shows the arrangement.
 
 \begin{figure}[htbp]
@@ -307,6 +328,89 @@ A job's status is the single most consequential field in the schema, because the
 \label{fig:state}
 \end{figure}
 
+\subsection{Data Flow Diagram}
+
+The four models above describe structure and behaviour; none of them shows where data goes. A data flow diagram does, and it is included here as a complementary view even though the project follows an object-oriented approach, because it answers a question the class diagram cannot: which process is responsible for writing each store, and what crosses the boundary of the system.
+
+Figure~\ref{fig:dfd0} is the context diagram. It treats the system as a single process and shows only what enters and leaves it.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  ee/.style={draw, minimum width=2.4cm, minimum height=0.95cm, align=center, fill=white},
+  pr/.style={draw, ellipse, minimum width=4.0cm, minimum height=2.1cm, align=center, fill=white},
+  fl/.style={-{Latex[length=1.6mm]}, semithick},
+  lb/.style={font=\scriptsize, inner sep=2pt, fill=white}]
+
+\node[ee] (client) at (-5.6,2.2) {Client};
+\node[ee] (worker) at (-5.6,-2.2) {Worker};
+\node[ee] (admin)  at (5.6,0) {Administrator};
+\node[pr] (sys) at (0,0) {\textbf{0}\\QuickFix\\System};
+
+\draw[fl] (client) to[bend left=8] node[lb, above, sloped]{job post, review} (sys);
+\draw[fl] (sys) to[bend left=8] node[lb, below, sloped]{applicants, status} (client);
+
+\draw[fl] (worker) to[bend left=16] node[lb, below, sloped, pos=0.4]{application, status} (sys);
+\draw[fl] (sys) to[bend left=16] node[lb, above, sloped, pos=0.6]{ranked jobs} (worker);
+
+\draw[fl] (sys) to[bend left=8] node[lb, above]{reports, counts} (admin);
+\draw[fl] (admin) to[bend left=8] node[lb, below]{moderation decisions} (sys);
+\end{tikzpicture}
+\caption{Data flow diagram, level 0. The system is a single process; the three external entities are the only sources and sinks of data.}
+\label{fig:dfd0}
+\end{figure}
+
+Figure~\ref{fig:dfd1} decomposes that single process into four. Each process owns the stores it writes, and no store is written by two processes --- which is the property that made the security rules expressible per collection.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  ee/.style={draw, minimum width=2.2cm, minimum height=0.9cm, align=center, fill=white},
+  pr/.style={draw, rounded corners=6pt, minimum width=3.4cm, minimum height=0.9cm,
+             align=center, fill=white, inner sep=3pt},
+  fl/.style={-{Latex[length=1.4mm]}, semithick},
+  lb/.style={font=\scriptsize, inner sep=1.5pt, fill=white}]
+
+\node[ee] (client) at (-4.9,0.5)  {Client};
+\node[ee] (worker) at (-4.9,-4.1) {Worker};
+\node[ee] (admin)  at (-4.9,-6.9) {Administrator};
+
+\node[pr] (p1) at (0,0)    {\textbf{1.0} Manage accounts};
+\node[pr] (p2) at (0,-2.3) {\textbf{2.0} Post and manage jobs};
+\node[pr] (p3) at (0,-4.6) {\textbf{3.0} Match, apply, assign};
+\node[pr] (p4) at (0,-6.9) {\textbf{4.0} Execute and review};
+
+% Data stores are open-ended on the left, with the identifier in its own
+% compartment, which is what distinguishes them from an external entity.
+\foreach \y/\id/\nm in {0/D1/users, -2.3/D2/jobs, -4.6/D3/applications, -6.9/D4/reviews}
+{
+  \draw (3.75,\y+0.42) -- (6.05,\y+0.42) -- (6.05,\y-0.42) -- (3.75,\y-0.42);
+  \draw (4.45,\y+0.42) -- (4.45,\y-0.42);
+  \node[font=\scriptsize\bfseries] at (4.10,\y) {\id};
+  \node[font=\scriptsize] at (5.25,\y) {\nm};
+}
+
+\draw[fl] (client) -- node[lb, above, sloped]{credentials} (p1);
+\draw[fl] (p1.east) -- node[lb, above]{profile, role} (3.75,0);
+\draw[fl] (p1) -- node[lb, right]{session} (p2);
+
+\draw[fl] (client) -- node[lb, below, sloped]{job details} (p2);
+\draw[fl] (p2.east) -- node[lb, above]{job record} (3.75,-2.3);
+\draw[fl] (p2) -- node[lb, right]{open jobs} (p3);
+
+\draw[fl] (worker) -- node[lb, below, sloped]{application} (p3);
+\draw[fl] (p3.east) -- node[lb, above]{application} (3.75,-4.6);
+\draw[fl] (p3) -- node[lb, right]{assignment} (p4);
+
+\draw[fl] (p4.east) -- node[lb, above]{review, rating} (3.75,-6.9);
+\draw[fl] (admin) -- node[lb, below]{moderation} (p4);
+\end{tikzpicture}
+\caption{Data flow diagram, level 1. Data stores are open-ended on the left, with the identifier in its own compartment. Each store has exactly one writing process.}
+\label{fig:dfd1}
+\end{figure}
+
+The level 1 diagram is worth reading next to the rule set, because the two say the same thing in different notation. ``D1 is written by process 1.0 only'' is the diagram's way of stating what the rule \texttt{match /users/\{uid\} \{ allow write: if isOwner(uid) \}} enforces at runtime, and ``no store is written by two processes'' is why every collection could be given a single owning rule rather than a matrix of per-field permissions.
+
 \section{Data Design}
 
 Cloud Firestore is a document store. Data is organised into collections of documents, each document a map of fields to values, with subcollections nested beneath documents. There is no schema enforced by the store; the shape is enforced by the rules and by the client's models. Queries are shallow: a query on a collection does not return its subcollections. Each query must be served by an index, either the automatic single-field index or a composite index declared in advance.
@@ -380,6 +484,34 @@ Twenty-eight composite indexes are declared. They exist because Firestore refuse
 The domain model is the conceptual view of the same data: which entities exist, what they hold, and how they relate. It sits between the requirements of Chapter~2 and the class diagram of this chapter, and it is the artefact used when a new feature has to be placed somewhere.
 
 The six entities at the centre of the model are \texttt{UserModel}, \texttt{WorkerProfile}, \texttt{JobModel}, \texttt{JobRequest}, \texttt{ChatMessage} and \texttt{ReviewModel}. Each corresponds to a collection, and each identifier is a string generated by the client rather than an integer sequence, so that a document can be written offline and reconciled later.
+
+Figure~\ref{fig:domain} draws the model. It is deliberately a level of abstraction below the class diagram of Figure~\ref{fig:class}: the class diagram lists every field and is what an implementer reads, while the domain model names the entities and their multiplicities and is what a reader consults to understand the business before the code.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  dm/.style={draw, minimum width=2.9cm, minimum height=1.25cm, align=center,
+             fill=white, inner sep=3pt},
+  rel/.style={semithick},
+  lb/.style={font=\scriptsize, inner sep=1.5pt, fill=white}]
+
+\node[dm] (user) at (0,0)      {\textbf{UserModel}\\[1pt]uid, role, blocked};
+\node[dm] (prof) at (6.8,0)    {\textbf{WorkerProfile}\\[1pt]professions, rating};
+\node[dm] (job)  at (3.4,-2.9) {\textbf{JobModel}\\[1pt]category, budget, status};
+\node[dm] (req)  at (0,-5.8)   {\textbf{JobRequest}\\[1pt]status, message};
+\node[dm] (conv) at (3.4,-5.8) {\textbf{ChatMessage}\\[1pt]text, isRead};
+\node[dm] (rev)  at (6.8,-5.8) {\textbf{ReviewModel}\\[1pt]rating, language};
+
+\draw[rel] (user) -- node[lb, above]{1 : 1} (prof);
+\draw[rel] (user) -- node[lb, above, sloped]{1 : n} (job);
+\draw[rel] (job)  -- node[lb, above, sloped]{1 : n} (req);
+\draw[rel] (job)  -- node[lb, right]{1 : n} (conv);
+\draw[rel] (job)  -- node[lb, above, sloped]{1 : 1} (rev);
+\draw[rel] (prof) -- node[lb, right]{1 : n} (rev);
+\end{tikzpicture}
+\caption{Domain model. A user is one worker profile or none; a job belongs to one client, attracts many applications, carries one conversation and one review; a worker profile accumulates many reviews.}
+\label{fig:domain}
+\end{figure}
 
 \begin{table}[htbp]
 \centering
