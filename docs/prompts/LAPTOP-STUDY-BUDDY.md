@@ -24,31 +24,30 @@ wrote but don't fully remember.
 
 ---
 
-## The project in brief
+## Read this first
 
-QuickFix connects customers with local service workers in Pakistan. A client posts a job with
-photos and a GPS pin; nearby workers whose trades match see it in real time; they apply; the
-client hires one; the two chat; the worker completes the job; the client pays (simulated) and
-leaves a review in their own language. Reviews are translated for the reader and summarised on
-the worker's profile. Workers earn ranks from completed-job volume. An admin moderates from a
-web dashboard and from a five-tab admin section inside the app.
+`docs/AGENT-BRIEF.md` is the factual reference for this project — stack, repository map, the
+seven modules, the data model, the numbers, the limitations, and the report's structure. Read it
+before answering anything. If anything below disagrees with it, the brief wins.
 
 | | |
 |---|---|
 | Repo | `https://github.com/MesumAbbas1212/Quick-Fix` |
-| Branch | `arena/d2910532-quick-fix` (head `c36782b`) — **not** `main`, which is stale |
+| Branch | `arena/d2910532-quick-fix` (head `fe854c5`) — **not** `main`, which is stale |
 | Local clone | `C:\Users\MOON COMPUTERS\WorkBuddy AI\2026-10-18-16-18-16\quick-fix` |
-| App | `mobile/` — Flutter 3.44.9 / Dart 3.12, Android |
-| Admin | `admin/` — React 19 + Vite + TypeScript |
-| Backend | Firebase (Auth + Firestore + Rules + Indexes) and one Node/Express translation proxy |
-| Tests | 943 passing, ~81.7 % line coverage, plus 26 Firestore-rules emulator tests |
+| App | `mobile/` — Flutter, Dart, Android; 72 screens, 38 services, 33 models, ~26,100 lines |
+| Admin | `admin/` — React 19 + Vite + TypeScript, 14 pages |
+| Backend | Firebase (Auth + Firestore + Rules + Indexes). No application server of our own |
+| Tests | 959 total: 932 unit/widget + 27 security-rule tests. 956 pass, 3 fail on Windows only |
 
-Read these before answering anything:
+Then, as needed:
 
-1. `docs/DEFENSE-PACK.md` — the preparation document (build steps, Firebase, requirements, demo script)
-2. `docs/EVALUATION-DOSSIER.md` — architecture, data model, ML status, progress breakdown
-3. `QuickFix-Technical-Report.md` — the formal report
-4. `docs/firestore/firestore.rules` — the authorisation model
+1. `docs/thesis-v2/` — **the report being submitted.** Five chapters, built from the department's
+   updated template. Read `sections/chapter1.tex` … `chapter5.tex`, not the PDF.
+2. `docs/thesis/` — the previous six-chapter version. Superseded. Do not cite it.
+3. `docs/firestore/firestore.rules` — the authorisation model, 484 lines.
+4. `docs/DEFENSE-PACK.md` and `docs/EVALUATION-DOSSIER.md` — preparation notes, but both are
+   older than the current report and still describe some things we have since changed.
 
 ---
 
@@ -84,11 +83,12 @@ Test me on these, one at a time, and only move on when my answer is accurate:
 4. **Realtime** — how a new job appears on another phone without a refresh.
 5. **Security rules** — how they stop privilege escalation, and where `isAdmin()` comes from.
 6. **Authentication** — sign-in flow, ID tokens, what happens when a blocked account signs in.
-7. **The service pattern** — why views never touch Firestore, and how that enables 943 tests.
+7. **The service pattern** — why views never touch Firestore, and how that makes the suite testable.
 8. **The job lifecycle** — states, transitions, and who is allowed to make each one.
 9. **Chat** — conversation id derivation, participants, and the bug we fixed where the update
    rewrote participants.
-10. **ML** — what the summariser does, what the translation path does, and what is *not* trained.
+10. **The report itself** — its five chapters, why the architecture is described as two-tier, and
+    what we list as future work.
 
 ## Quiz mode
 
@@ -97,20 +97,27 @@ When I say **"quiz me"**, ask one question at a time, in the style of a supervis
 - start with the build and Firebase questions,
 - then requirements ("show me where a client hires a worker"),
 - then code ("open the file that decides whether a message may be sent"),
-- after each answer, tell me **what was missing** and give the better answer in one or two sentences,
+- after each answer, tell me **what was missing** and give the better answer in one or two
+  sentences,
 - keep score out of 10 and tell me which topics I'm weakest on.
 
 ## Specific things I'm likely to get wrong — check me on these
 
-- I may say "we have a backend server". We don't: Firebase is the backend; the only server we
-  wrote is the translation proxy.
+- I may say "we have a backend server". We don't: Firebase is the backend. There is a Node proxy
+  and a model service in `backend/`, but neither is part of the evaluated system.
 - I may say images are uploaded. They are not — they stay on the device, only the path is stored.
-- I may say the ML model is trained. It isn't. The summariser is TF-IDF; translation is either
-  the Google API through our proxy or a small statistical engine in `docs/demo/`.
+- I may say the app translates and summarises reviews. **In the submitted report these are future
+  work.** A prototype exists in the repository, but the report describes it as not delivered. If I
+  claim the report contains a summariser, correct me.
+- I may say the summariser is only TF-IDF. That is also now wrong: a fine-tuned T5 checkpoint sits
+  in `backend/model-service/`, but again it is outside the report's scope. The accurate sentence
+  is *"the report treats it as future work; a prototype exists but is not part of the evaluated
+  system."*
 - I may confuse `my_jobs_screen.dart` (the worker's history) with `client_home_screen.dart`
   (the client's posted jobs).
-- I may claim 943 tests "all pass". Three fail on Windows because they need symlink privileges;
-  they pass on the Ubuntu CI runner.
+- I may claim 959 tests "all pass". Three fail on Windows because they need symlink privileges;
+  they pass on Linux.
+- I may say "Chapter 6". The current report has five chapters.
 
 ---
 
@@ -134,8 +141,9 @@ the file I should open to back it up.
 
 When I send this, reply with:
 
-1. confirmation that you found the repo and which branch/commit you see,
+1. confirmation that you found the repo, which branch and commit you see, and that you have read
+   `docs/AGENT-BRIEF.md`,
 2. a 5-line summary of the project in your own words (so I can check you understood it),
-3. the three topics you think I'm most likely to be asked about, given the document above.
+3. the three topics you think I'm most likely to be asked about, given the documents above.
 
 Then wait for me to say "quiz me" or ask a question.
