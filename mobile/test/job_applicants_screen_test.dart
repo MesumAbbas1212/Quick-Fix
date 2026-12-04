@@ -381,11 +381,10 @@ void main() {
       expect(find.text('Job unavailable'), findsOneWidget);
       expect(find.text('Only the job owner can view and choose applicants.'), findsOneWidget);
     });
-  });
-
     testWidgets('a verified applicant shows a badge beside the rank (FR-23)',
         (tester) async {
       stubRequests([_request('r1', 'w1')]);
+      stubWorker('w1');
       when(() => profiles.getWorkerProfile('w1')).thenAnswer((_) async =>
           _worker('w1').copyWith(
             verification: const VerificationSummary(
@@ -403,6 +402,7 @@ void main() {
     testWidgets('an unverified applicant shows no verification badge (FR-23)',
         (tester) async {
       stubRequests([_request('r1', 'w1')]);
+      stubWorker('w1');
       when(() => profiles.getWorkerProfile('w1')).thenAnswer((_) async =>
           _worker('w1').copyWith(
             verification: const VerificationSummary(
@@ -428,4 +428,5 @@ void main() {
 
       expect(find.byKey(const Key('applicant-verified')), findsNothing);
     });
+  });
 }

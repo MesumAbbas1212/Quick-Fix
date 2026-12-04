@@ -150,11 +150,9 @@ void main() {
     final field = find.byKey(const Key('delete-account-password'));
     await test_viewport.reveal(tester, field);
 
-    bool obscured() => tester
-        .widget<TextField>(
-          find.descendant(of: field, matching: find.byType(TextField)),
-        )
-        .obscureText;
+    // The key sits on the TextField itself rather than on a wrapper, so the
+    // widget is read directly; a descendant lookup finds nothing.
+    bool obscured() => tester.widget<TextField>(field).obscureText;
 
     await tester.enterText(field, 'my-secret');
     await tester.pump();
