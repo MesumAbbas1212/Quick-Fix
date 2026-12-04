@@ -3,6 +3,7 @@ import 'package:quickfix/controllers/auth_controller.dart';
 import 'package:quickfix/core/theme/app_theme.dart';
 import 'package:quickfix/core/utils/content_direction.dart';
 import 'package:quickfix/core/widgets/app_card.dart';
+import 'package:quickfix/core/widgets/password_visibility_toggle.dart';
 import 'package:quickfix/models/account_deletion_policy.dart';
 import 'package:quickfix/models/user_model.dart';
 import 'package:quickfix/services/account_deletion_service.dart';
@@ -25,6 +26,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   final _password = TextEditingController();
   bool _busy = false;
   bool _leaving = false;
+  bool _obscurePassword = true;
   String? _error;
   @override
   void dispose() { _confirmation.dispose(); _password.dispose(); super.dispose(); }
@@ -93,8 +95,10 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         onChanged: (_) => setState(() {}), autocorrect: false, enableSuggestions: false,
         decoration: const InputDecoration(labelText: 'Type DELETE to confirm', helperText: 'Use the exact uppercase word DELETE.')),
       const SizedBox(height: 16), TextField(key: const Key('delete-account-password'), controller: _password, enabled: !_busy,
-        obscureText: true, autocorrect: false, enableSuggestions: false, onChanged: (_) => setState(() {}),
-        decoration: const InputDecoration(labelText: 'Current account password', helperText: 'Used only to reauthenticate, never stored by this flow.')),
+        obscureText: _obscurePassword, autocorrect: false, enableSuggestions: false, onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(labelText: 'Current account password', helperText: 'Used only to reauthenticate, never stored by this flow.',
+          suffixIcon: PasswordVisibilityToggle(obscured: _obscurePassword, visibilityKey: 'delete-account-password-visibility',
+            onToggle: () => setState(() => _obscurePassword = !_obscurePassword)))),
       if (_error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Text(_error!, key: const Key('delete-account-error'), style: const TextStyle(fontSize: 13, color: AppTheme.dangerRed))),
       const SizedBox(height: 20), ElevatedButton(key: const Key('delete-account-submit'),
         onPressed: _busy || _confirmation.text != 'DELETE' || _password.text.isEmpty ? null : _delete,

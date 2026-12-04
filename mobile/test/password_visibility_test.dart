@@ -1,14 +1,19 @@
+import 'helpers/visible.dart' as test_viewport;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quickfix/models/app_language.dart';
 import 'package:quickfix/models/user_model.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:quickfix/services/account_deletion_service.dart';
 import 'package:quickfix/services/auth_service.dart';
 import 'package:quickfix/services/language_service.dart';
 import 'package:quickfix/views/auth/login_screen.dart';
 import 'package:quickfix/views/auth/signup_screen.dart';
+import 'package:quickfix/views/settings/delete_account_screen.dart';
 
 class _Auth extends Mock implements AuthService {}
+
+class _Deletion extends Mock implements AccountDeletionService {}
 
 class _Languages extends Mock implements LanguageService {}
 
@@ -113,5 +118,65 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Password must be at least 6 characters'), findsOneWidget);
+  });
+
+  testWidgets('account-deletion re-authentication password has the same toggle', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DeleteAccountScreen(
+          user: UserModel(
+            uid: 'u',
+            email: 'client@example.com',
+            fullName: 'Client',
+            phone: '',
+            role: UserRole.user,
+            createdAt: DateTime(2026),
+            updatedAt: DateTime(2026),
+          ),
+          accountDeletionService: _Deletion(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The field sits below several cards in a lazy ListView, so it has to be
+    // scrolled into existence before it can be inspected.
+    final field = find.byKey(const Key('delete-account-password'));
+    await test_viewport.reveal(tester, field);
+
+    bool obscured() => tester
+        .widget<TextField>(
+          find.descendant(of: field, matching: find.byType(TextField)),
+        )
+        .obscureText;
+
+    await tester.enterText(field, 'my-secret');
+    await tester.pump();
+
+    // Hidden by default, exactly like sign-in.
+    expect(obscured(), isTrue);
+    expect(find.byTooltip('Show password'), findsOneWidget);
+
+    final toggle = find.byKey(const Key('delete-account-password-visibility'));
+    await test_viewport.reveal(tester, toggle);
+    await tester.tap(toggle);
+    await tester.pump();
+
+    expect(obscured(), isFalse);
+    expect(find.byTooltip('Hide password'), findsOneWidget);
+    // The typed password survives the reveal: the toggle must not clear it,
+    // because this field is what re-authenticates a destructive operation.
+    expect(find.text('my-secret'), findsOneWidget);
+
+    await tester.tap(toggle);
+    await tester.pump();
+
+    expect(obscured(), isTrue);
   });
 }

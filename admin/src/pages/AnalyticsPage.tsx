@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react'
 import {
   collection,
   getCountFromServer,
-  onSnapshot,
   query,
-  type Unsubscribe,
+  where,
 } from 'firebase/firestore'
 import { db } from '../config/firebase'
 import StatCard from '../components/StatCard'
@@ -26,26 +25,30 @@ export default function AnalyticsPage() {
     let active = true
     async function load() {
       try {
-        const [users, workers, jobs] = await Promise.all([
+        // All four numbers are server-side aggregations. The dashboard never
+        // downloads a document list to count it (FR-39).
+        const [users, workers, jobs, open] = await Promise.all([
           getCountFromServer(query(collection(db, 'users'))),
           getCountFromServer(query(collection(db, 'workers'))),
           getCountFromServer(query(collection(db, 'jobs'))),
+          getCountFromServer(
+            query(collection(db, 'jobs'), where('status', '==', 'open')),
+          ),
         ])
         if (active) {
           setCounts({ users: users.data().count, workers: workers.data().count, jobs: jobs.data().count })
+          setOpenJobs(open.data().count)
         }
       } catch {
-        if (active) setCounts({ users: 0, workers: 0, jobs: 0 })
+        if (active) {
+          setCounts({ users: 0, workers: 0, jobs: 0 })
+          setOpenJobs(0)
+        }
       }
     }
     load()
-    const unsub: Unsubscribe = onSnapshot(query(collection(db, 'jobs')), (snap) => {
-      const open = snap.docs.filter((d) => d.data()?.status === 'open').length
-      if (active) setOpenJobs(open)
-    })
     return () => {
       active = false
-      unsub()
     }
   }, [])
 

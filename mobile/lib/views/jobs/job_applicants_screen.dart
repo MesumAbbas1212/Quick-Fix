@@ -15,6 +15,7 @@ import 'package:quickfix/models/job_model.dart';
 import 'package:quickfix/models/job_request.dart';
 import 'package:quickfix/models/worker_profile.dart';
 import 'package:quickfix/models/worker_rank.dart';
+import 'package:quickfix/models/worker_verification.dart';
 import 'package:quickfix/services/job_request_service.dart';
 import 'package:quickfix/services/job_service.dart';
 import 'package:quickfix/services/profile_service.dart';
@@ -513,7 +514,10 @@ class _JobApplicantsScreenState extends State<JobApplicantsScreen> {
           ),
           if (worker != null) ...[
             const SizedBox(height: 10),
-            _rankBadge(worker),
+            // Rank and verification sit together: both are claims the client
+            // is being asked to trust (FR-23).
+            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center,
+                children: [_rankBadge(worker), _verificationBadge(worker)]),
             const SizedBox(height: 10),
             Wrap(
               spacing: 14,
@@ -600,6 +604,27 @@ class _JobApplicantsScreenState extends State<JobApplicantsScreen> {
           rank: WorkerRank.forCompletedInYear(count), completedInYear: count,
         );
       },
+    );
+  }
+
+  /// Shows the applicant's verification state beside the rank (FR-23).
+  ///
+  /// Only a *verified* worker gets a badge; anything else renders nothing, so
+  /// the badge can never be mistaken for a claim that the worker is vetted.
+  /// Keyed so a test can assert absence as well as presence.
+  Widget _verificationBadge(WorkerProfile worker) {
+    final status = worker.verification?.status ?? VerificationStatus.notStarted;
+    if (status != VerificationStatus.verified) return const SizedBox.shrink();
+    return Tooltip(
+      message: 'Identity documents reviewed and approved',
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.verified, key: Key('applicant-verified'),
+            size: 16, color: AppTheme.brandBlue),
+        const SizedBox(width: 4),
+        Text(VerificationStatus.verified.label,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
+                color: AppTheme.brandBlue)),
+      ]),
     );
   }
 

@@ -8,6 +8,7 @@ import 'package:quickfix/core/widgets/loading_list.dart';
 import 'package:quickfix/models/job_model.dart';
 import 'package:quickfix/models/job_request.dart';
 import 'package:quickfix/models/worker_profile.dart';
+import 'package:quickfix/models/worker_verification.dart';
 import 'package:quickfix/services/job_request_service.dart';
 import 'package:quickfix/services/job_service.dart';
 import 'package:quickfix/services/profile_service.dart';
@@ -381,4 +382,50 @@ void main() {
       expect(find.text('Only the job owner can view and choose applicants.'), findsOneWidget);
     });
   });
+
+    testWidgets('a verified applicant shows a badge beside the rank (FR-23)',
+        (tester) async {
+      stubRequests([_request('r1', 'w1')]);
+      when(() => profiles.getWorkerProfile('w1')).thenAnswer((_) async =>
+          _worker('w1').copyWith(
+            verification: const VerificationSummary(
+              status: VerificationStatus.verified,
+            ),
+          ));
+
+      await pumpApplicants(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('applicant-verified')), findsOneWidget);
+      expect(find.text('Verified'), findsOneWidget);
+    });
+
+    testWidgets('an unverified applicant shows no verification badge (FR-23)',
+        (tester) async {
+      stubRequests([_request('r1', 'w1')]);
+      when(() => profiles.getWorkerProfile('w1')).thenAnswer((_) async =>
+          _worker('w1').copyWith(
+            verification: const VerificationSummary(
+              status: VerificationStatus.pending,
+            ),
+          ));
+
+      await pumpApplicants(tester);
+      await tester.pumpAndSettle();
+
+      // Pending must not be dressed up as verified: no badge at all.
+      expect(find.byKey(const Key('applicant-verified')), findsNothing);
+      expect(find.text('Verified'), findsNothing);
+    });
+
+    testWidgets('a worker with no verification record shows no badge (FR-23)',
+        (tester) async {
+      stubRequests([_request('r1', 'w1')]);
+      stubWorker('w1');
+
+      await pumpApplicants(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('applicant-verified')), findsNothing);
+    });
 }

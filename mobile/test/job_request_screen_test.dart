@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:quickfix/core/theme/app_theme.dart';
 import 'package:quickfix/models/job_model.dart';
+import 'package:quickfix/models/job_request.dart';
 import 'package:quickfix/models/user_model.dart';
 import 'package:quickfix/services/job_service.dart';
 import 'package:quickfix/views/jobs/job_request_screen.dart';
@@ -215,5 +216,103 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('away'), findsNothing);
+  });
+
+  testWidgets('the message field is stored with the application (FR-21)', (
+    tester,
+  ) async {
+    final requests = MockRequestService();
+    when(() => requests.getExistingRequest(jobId: 'job-1', workerId: 'w1'))
+        .thenAnswer((_) async => null);
+    when(() => requests.sendJobRequest(
+          jobId: 'job-1',
+          workerId: 'w1',
+          userId: 'user-1',
+          message: any(named: 'message'),
+        )).thenAnswer((_) async => 'request');
+
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: JobRequestScreen(
+        job: _buildJob(),
+        workerId: 'w1',
+        requestService: requests,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('apply-message')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('apply-message')),
+      'I can start this evening.',
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Apply for job'));
+    await tester.pumpAndSettle();
+
+    verify(() => requests.sendJobRequest(
+          jobId: 'job-1',
+          workerId: 'w1',
+          userId: 'user-1',
+          message: 'I can start this evening.',
+        )).called(1);
+  });
+
+  testWidgets('a blank message is sent as null, not an empty string', (
+    tester,
+  ) async {
+    final requests = MockRequestService();
+    when(() => requests.getExistingRequest(jobId: 'job-1', workerId: 'w1'))
+        .thenAnswer((_) async => null);
+    when(() => requests.sendJobRequest(
+          jobId: 'job-1',
+          workerId: 'w1',
+          userId: 'user-1',
+          message: any(named: 'message'),
+        )).thenAnswer((_) async => 'request');
+
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: JobRequestScreen(
+        job: _buildJob(),
+        workerId: 'w1',
+        requestService: requests,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('apply-message')), '   ');
+    await tester.pump();
+    await tester.tap(find.text('Apply for job'));
+    await tester.pumpAndSettle();
+
+    // Whitespace must not be stored as an empty note.
+    final captured = verify(() => requests.sendJobRequest(
+          jobId: any(named: 'jobId'),
+          workerId: any(named: 'workerId'),
+          userId: any(named: 'userId'),
+          message: captureAny(named: 'message'),
+        )).captured.single;
+    expect(captured, isNull);
+  });
+
+  test('an application note round-trips through the stored map', () {
+    // The client reads `request.message` on the applicant card, so the wire
+    // format is part of the FR-21 contract.
+    final request = JobRequest(
+      id: 'r1',
+      jobId: 'job-1',
+      workerId: 'w1',
+      userId: 'user-1',
+      message: 'I can start this evening.',
+      createdAt: DateTime(2026, 1, 1),
+    );
+    final restored = JobRequest.fromMap(request.toMap(), 'r1');
+    expect(restored.message, 'I can start this evening.');
   });
 }

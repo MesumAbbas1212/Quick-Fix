@@ -38,6 +38,16 @@ class JobRequestScreen extends StatefulWidget {
 class _JobRequestScreenState extends State<JobRequestScreen> {
   bool _isSubmitting = false;
   UserModel? _resolvedClient;
+  /// Accompanying note stored on the application (FR-21). Optional: a blank
+  /// note is sent as null, so an application without words is still a valid
+  /// application and the stored record has no empty string.
+  final TextEditingController _message = TextEditingController();
+
+  @override
+  void dispose() {
+    _message.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -75,7 +85,9 @@ class _JobRequestScreenState extends State<JobRequestScreen> {
     try {
       final service = widget.requestService ?? JobRequestService();
       final previous = await service.getExistingRequest(jobId: widget.job.id, workerId: workerId).timeout(const Duration(seconds: 5));
-      final requestId = previous?.id ?? await service.sendJobRequest(jobId: widget.job.id, workerId: workerId, userId: widget.job.userId)
+      final note = _message.text.trim();
+      final requestId = previous?.id ?? await service.sendJobRequest(jobId: widget.job.id, workerId: workerId, userId: widget.job.userId,
+        message: note.isEmpty ? null : note)
         .timeout(const Duration(seconds: 10));
       // Only the owning client selects/assigns applicants (B1); workers cannot
       // self-assign public open jobs or bypass the deletion pause.
@@ -129,6 +141,8 @@ class _JobRequestScreenState extends State<JobRequestScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _buildJobCard(),
+                  const SizedBox(height: 16),
+                  _buildMessageField(),
                   const SizedBox(height: 16),
                   _buildActionButtons(),
                   const SizedBox(height: 16),
@@ -281,6 +295,25 @@ class _JobRequestScreenState extends State<JobRequestScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// The note the client reads on the applicant card (FR-21). Deliberately
+  /// part of the screen rather than a dialog: applying stays one tap, and the
+  /// text is visible while the worker reads the job.
+  Widget _buildMessageField() {
+    return TextField(
+      key: const Key('apply-message'),
+      controller: _message,
+      enabled: !_isSubmitting,
+      maxLines: 3,
+      maxLength: 300,
+      textCapitalization: TextCapitalization.sentences,
+      decoration: const InputDecoration(
+        labelText: 'Message to the client (optional)',
+        hintText: 'Say why you are a good fit, or when you can start',
+        helperText: 'Shown to the client with your application.',
       ),
     );
   }
