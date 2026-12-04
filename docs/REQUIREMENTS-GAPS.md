@@ -18,11 +18,35 @@ given, the exact line may have moved.
 
 ---
 
+## Closed since this register was written
+
+Four items have been fixed, compiled and tested (build 9). Each is now met as
+written and is marked **CLOSED** in the body below.
+
+| Item | What closed it | Evidence |
+|---|---|---|
+| FR-05 | The deletion re-authentication field uses the shared visibility toggle | `password_visibility_test.dart` — passes |
+| FR-21 | An optional message field on the apply screen, passed to `sendJobRequest`; blank is sent as null | 3 new cases in `job_request_screen_test.dart` — pass |
+| FR-23 | A "Verified" badge beside the rank, shown only when the status is verified | 3 new cases in `job_applicants_screen_test.dart` — pass |
+| FR-39 | The web dashboard's "Open Jobs" card uses `getCountFromServer` | `tsc`, `oxlint`, `vite build` clean |
+
+Full suite after these changes: **963 pass, 3 fail** — the same three Windows
+symlink tests in `local_image_store_test.dart` that failed before. `flutter
+analyze` is clean.
+
+Note on FR-21: the message is offered, not enforced. A worker can still apply
+with a blank note, which is sent as null rather than an empty string. The
+requirement says "applies with an accompanying message"; if an examiner reads
+that as mandatory, the one-line change is to gate the Apply button on a
+non-empty field.
+
+---
+
 ## Summary
 
 | | Total | Met | Partial | Not met |
 |---|---|---|---|---|
-| Functional requirements | 44 | **21** | **21** | **2** |
+| Functional requirements | 44 | **25** | **17** | **2** |
 | Non-functional requirements | 25 | 6 | 12 | 1 (plus 6 unverified) |
 
 "Met" means implemented as written, with code and a rule to point at. "Partial" means
@@ -31,7 +55,7 @@ are FR-15 and FR-30.
 
 The two numbers that matter for the viva:
 
-- **48% of functional requirements are met exactly as written** (21 of 44).
+- **57% of functional requirements are met exactly as written** (25 of 44).
 - **95% are met in some form** (42 of 44).
 
 Say the first one. It is defensible, and it is what the code supports.
@@ -43,6 +67,8 @@ Say the first one. It is defensible, and it is what the code supports.
 These are the gaps an examiner can hit in the first five minutes. Fix these first.
 
 ### FR-21 — apply with a message
+**Status: CLOSED (verified).** The apply screen now has a message field and passes it through.
+
 - **Report says:** the worker applies *with an accompanying message*.
 - **Code does:** `JobRequestService.sendJobRequest` accepts a `message`, and the
   `jobRequests` rule validates it, but the apply screen calls it with no message
@@ -53,6 +79,8 @@ These are the gaps an examiner can hit in the first five minutes. Fix these firs
   on the applicant card.
 
 ### FR-23 — verification badge on the applicant card
+**Status: CLOSED (verified).** A verified applicant shows a badge; pending, rejected and not-started show nothing.
+
 - **Report says:** the client sees each applicant's rating, completed count, rank **and
   verification status**.
 - **Code does:** three of the four. `WorkerProfile.verification` exists but the card
@@ -62,6 +90,8 @@ These are the gaps an examiner can hit in the first five minutes. Fix these firs
 - **Acceptance:** a verified applicant shows a badge; an unverified one does not.
 
 ### FR-14 — change the date of an open job
+**Status: OPEN.**
+
 - **Report says:** the owner may change the preferred date of an **open** job.
 - **Code does:** the rule permits it and `JobService.updateJob` exists, but the
   reschedule screen deliberately rejects `open`, so no path reaches it.
@@ -69,12 +99,16 @@ These are the gaps an examiner can hit in the first five minutes. Fix these firs
 - **Acceptance:** an open job's date can be changed by its owner and by nobody else.
 
 ### FR-05 — visibility toggle on the deletion re-auth field
+**Status: CLOSED (verified).**
+
 - **Report says:** *every* password field has a visibility toggle.
 - **Code does:** all except the account-deletion re-authentication field.
 - **Fix:** add the same toggle used on sign-in.
 - **Acceptance:** `password_visibility_test.dart` covers the deletion field.
 
 ### FR-39 — the "Open Jobs" dashboard card
+**Status: CLOSED (verified).** Fixed in the web dashboard (`AnalyticsPage.tsx`), which is where the client-side count actually was; the mobile console already used `count()` for all four cards.
+
 - **Report says:** counts come from server-side aggregation, *not* client counting.
 - **Code does:** three of four cards use `query.count().get()`; "Open Jobs" is counted
   client-side by filtering a snapshot.
@@ -82,6 +116,8 @@ These are the gaps an examiner can hit in the first five minutes. Fix these firs
 - **Acceptance:** no `.docs.length` or `.filter(` used to produce a dashboard number.
 
 ### FR-04 — profile gate before posting
+**Status: OPEN.**
+
 - **Report says:** a user must complete a role-appropriate profile before posting or
   applying.
 - **Code does:** onboarding is guided, never enforced. "Post a Job" navigates straight
@@ -242,7 +278,7 @@ Neither is fatal. Both are answerable if you have noticed them first.
 
 | Order | Item | Why first |
 |---|---|---|
-| 1 | FR-21, FR-23, FR-14, FR-05 | Under an hour each, visible in a demo |
+| 1 | ~~FR-21, FR-23, FR-05~~ done; FR-14 open | Four closed and verified in build 9 |
 | 2 | FR-18 | The single most testable claim in the report |
 | 3 | FR-04, FR-39 | Cheap, removes two "not really" answers |
 | 4 | FR-31, FR-32 | Data integrity; needs rule changes, so do them together |
