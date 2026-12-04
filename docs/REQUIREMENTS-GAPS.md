@@ -201,9 +201,11 @@ deliberate fake delay.
 dispute path needs."*
 
 ### FR-40, FR-42, FR-44 — admin parity
-Search exists on the mobile console but not the web dashboard; the deletion cascade is
-not atomic; publishing the force-update config is a manual Firestore console operation
-with no UI.
+Search exists on the mobile console but not the web dashboard. The deletion cascade
+runs as five sequential batches, so a failure partway leaves some dependents removed
+and others not — the cascade is not atomic. The job document and its audit record are
+one batch, so the *evidence* cannot go missing. Publishing the force-update config is
+a manual Firestore console operation with no UI.
 **Say:** *"Complete on the mobile console, partial on the web dashboard. Publishing is a
 documented manual step."*
 
